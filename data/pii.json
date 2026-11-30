@@ -1,8 +1,17 @@
 {
-  "_doc": "Personal data removed by ingest.py (redact_pii). Rules cover patterns; 'names' covers people found by the audit (see README). Organisational contacts (clerk@..., office phone, council postcode) and historical figures are kept on purpose.",
+  "_doc": "Personal data removed by ingest.py (redact_pii). Rules cover patterns; 'names' covers people found by the audit (see README). Organisational contacts (clerk@..., office phone, council postcode) and historical figures are kept on purpose. The names themselves are kept out of git: they live in data/pii.local.json (gitignored, ask the maintainer); this file keeps a sha256 of each (lower-cased) name and the reason, so the audit is documented without publishing the people it protects. The committed chunks are already redacted.",
   "names": [
-    {"name": "[redacted]", "reason": "named member of staff (clerk) - accessibility-statement"},
-    {"name": "[redacted]", "reason": "named external consultant signing a document - Health and Safety Policy"},
-    {"name": "[redacted]", "reason": "sole trader's personal name in a business listing - visit"}
+    {
+      "sha256": "f92fcd82f7c3da4e18cc0f18da243fc02088543ba611703e9112d1e7bc969c91",
+      "reason": "named member of staff (clerk) - accessibility-statement"
+    },
+    {
+      "sha256": "06dbed3715b8cba3e6e2bca8cef9bcd82fe6ca779f42ff8b81d38506a1c65bb1",
+      "reason": "named external consultant signing a document - Health and Safety Policy"
+    },
+    {
+      "sha256": "19325c36d9599550081b3b14e12841d31469fae04f2d3da4071965d1131e9b5d",
+      "reason": "sole trader's personal name in a business listing - visit"
+    }
   ]
 }

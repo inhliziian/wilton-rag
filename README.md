@@ -58,6 +58,14 @@ One-off: embedding the whole corpus (874 + 513 chunks) cost ~$0.001 and is cache
 retrieval gate skip the answer model. The reranker is ~80% of the answering cost; without it (hybrid only)
 it would be ~$0.40 per 1000 questions, at a large loss of ranking quality (recall@1 0.82 -> 0.46).
 
+## Data source
+
+The documents are public documents of [Wilton Town Council](https://www.wiltontowncouncil.gov.uk/) (policies,
+regulations, FOI responses, web pages), downloaded from its website for this course project. They belong to their
+authors; this project is not affiliated with or endorsed by the council. The repository holds cleaned text and chunks
+(not the original files; `download.py` fetches those), with personal data removed, and every chunk links to its
+source URL. Answers can be out of date: always check the council's current documents.
+
 ## Corpus
 
 | | |
@@ -105,13 +113,14 @@ chunking, so nothing personal reaches the index:
 | Staff name after a role ("Clerk, Jane Doe") | -> "Clerk" |
 | Personal mobile numbers (`07...`) | -> `[phone removed]` |
 | Personal email domains (gmail, hotmail, ...) | -> `[email removed]` |
-| Names found by a manual audit | listed with a reason in `data/pii.json` -> `[name removed]` |
+| Names found by a manual audit | `[name removed]`; the names are in `data/pii.local.json` (gitignored, never published), `data/pii.json` keeps a sha256 of each and the reason |
 
 Kept on purpose: organisational contacts (`clerk@wiltontowncouncil.gov.uk`, the office phone and
 postcode, helplines), company names, and historical figures on the heritage pages.
 After chunking, every chunk is scanned again and any match is logged as `PII LEFT` (0 in the current run).
 This is a pattern-plus-audit approach, not a named-entity model: a new document can bring a new name,
-which then goes into `data/pii.json`.
+which then goes into `data/pii.local.json` (and its hash and reason into `data/pii.json`).
+The committed chunks are already redacted, so only `make corpus` (a full rebuild) needs the local file.
 
 ## Chunking strategy
 
@@ -332,7 +341,7 @@ Current results (prompt v3, judge v2): deterministic 0.95, calibrated judge corr
 | `download.py` | downloads the corpus listed in `data/sources.json`, writes `data/manifest.json` |
 | `ingest.py` | the ingestion pipeline described above |
 | `data/sources.json` | every source URL, and the reason when one is excluded |
-| `data/pii.json` | names removed by the personal-data audit, with reasons |
+| `data/pii.json` | personal-data audit: sha256 of each removed name + reason (names themselves: `data/pii.local.json`, not committed) |
 | `data/chunks.jsonl` | structure-aware chunks (what gets indexed) |
 | `data/chunks_fixed.jsonl` | fixed-size baseline, for comparison only |
 | `data/processed/docs.jsonl` | cleaned full documents |

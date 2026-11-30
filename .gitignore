@@ -9,3 +9,4 @@ __pycache__/
 
 # vector DB is rebuilt from data/index/cache by index.py
 data/index/chroma/
+data/pii.local.json

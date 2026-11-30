@@ -480,7 +480,24 @@ def normalize(text: str, stats: Counter) -> str:
 # Personal data: removed before hashing, chunking and indexing
 # ---------------------------------------------------------------------------
 
-PII_NAMES = [n["name"] for n in json.loads(PII_CONFIG.read_text())["names"]] if PII_CONFIG.exists() else []
+PII_LOCAL = DATA / "pii.local.json"   # the real names: gitignored, never published (pii.json has their hashes)
+
+
+def _load_pii_names() -> list[str]:
+    expected = {n["sha256"] for n in json.loads(PII_CONFIG.read_text())["names"]} if PII_CONFIG.exists() else set()
+    if not PII_LOCAL.exists():
+        if expected:
+            log.warning("PII       %s missing: %d audited names will NOT be redacted (the committed chunks already are)",
+                        PII_LOCAL.relative_to(ROOT), len(expected))
+        return []
+    names = [n["name"] for n in json.loads(PII_LOCAL.read_text())["names"]]
+    got = {hashlib.sha256(n.strip().lower().encode()).hexdigest() for n in names}
+    if got != expected:
+        log.warning("PII       %s does not match the hashes in %s", PII_LOCAL.name, PII_CONFIG.name)
+    return names
+
+
+PII_NAMES = _load_pii_names()
 PROJECT_LEADS_RE = re.compile(r"(?im)^[#\s-]*Project Leads?:.*$\n?")          # councillor names per project
 CLLR_RE = re.compile(r"\b(?:Cllr|Clr)\.?\s+[A-Z][\w'-]+(?:\s+(?:[A-Z][\w'-]+|&))*")
 ORG_WORDS = r"(?:Wilton|Wiltshire|Salisbury|Town|Council|County|Parish|The|Council\w*)\b"
