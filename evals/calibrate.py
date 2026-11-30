@@ -3,7 +3,10 @@
 Usage:
     python evals/calibrate.py --make 12     # pick 12 saved answers -> evals/human_labels.jsonl (judge scores hidden)
     # ... a person fills "human_score" (0, 1 or 2) and optionally "human_note" for every line ...
-    python evals/calibrate.py               # compare -> evals/results/calibration.md
+    python evals/calibrate.py               # judge the same 12 answer texts, compare -> evals/results/calibration.md
+
+The judge grades the exact answer text the person graded (12 API calls, ~$0.05), so the comparison stays
+valid after new eval runs have produced different answers.
 
 Scores mean the same as in prompts/judge_correctness_v1.md: 2 correct, 1 partly correct, 0 wrong.
 The judge counts as calibrated when it gives the same score as the person on at least 80% of answers
@@ -58,8 +61,16 @@ def compare() -> int:
     todo = [l["id"] for l in labels if l.get("human_score") not in (0, 1, 2)]
     if todo:
         raise SystemExit(f"no valid human_score (0/1/2) yet for: {todo}")
-    judge = {r["id"]: r.get("judge", {}).get("score") for r in map(json.loads, SAVED.open())}
-    pairs = [(l["human_score"], judge[l["id"]], l) for l in labels]
+    # Re-judge exactly the answer text the person scored: saved results change with every eval run.
+    sys.path.insert(0, str(ROOT / "evals"))
+    import answer_eval  # noqa: E402
+    qs = {q["id"]: q for q in map(json.loads, TESTSET.open())}
+    verdicts = {}
+    for l in labels:
+        q = dict(qs[l["id"]], expected_answer=l["expected_answer"])
+        verdicts[l["id"]] = answer_eval.judge_correctness(q, l["answer"])
+        print(f"  judged {l['id']}: {verdicts[l['id']]['score']}")
+    pairs = [(l["human_score"], verdicts[l["id"]]["score"], dict(l, judge_reason=verdicts[l["id"]]["reason"])) for l in labels]
     h, j = [p[0] for p in pairs], [p[1] for p in pairs]
     agree = sum(x == y for x, y in zip(h, j)) / len(h)
     k = kappa(h, j)
@@ -72,8 +83,8 @@ def compare() -> int:
          "Confusion matrix (rows = person, columns = judge):", "", "| person \\ judge | 0 | 1 | 2 |", "|---|---|---|---|"]
     for x in (0, 1, 2):
         L.append(f"| {x} | " + " | ".join(str(sum(1 for a, b in zip(h, j) if a == x and b == y)) for y in (0, 1, 2)) + " |")
-    L += ["", "| id | person | judge | person's note |", "|---|---|---|---|"]
-    L += [f"| {l['id']} | {a} | {b} | {l.get('human_note', '')} |" for a, b, l in pairs]
+    L += ["", "| id | person | judge | person's note | judge's reason |", "|---|---|---|---|---|"]
+    L += [f"| {l['id']} | {a} | {b} | {l.get('human_note', '')} | {l['judge_reason']} |" for a, b, l in pairs]
     dis = [(a, b, l) for a, b, l in pairs if a != b]
     if dis:
         L += ["", "## Disagreements", ""]
