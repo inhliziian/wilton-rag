@@ -14,7 +14,9 @@ on:
       - index.py
       - openrouter.py
       - prompts/**
-      - data/chunks.jsonl
+      - ingest.py
+      - data/sources.json
+      - data/pii.json
       - evals/answers.jsonl
       - evals/answer_eval.py
       - evals/thresholds.json
@@ -51,10 +53,18 @@ jobs:
           echo "::warning::OPENROUTER_API_KEY secret not set, running the offline eval instead"
           python evals/answer_eval.py --offline --check
 
+      # The document texts are not in the repository (the council's site is "All rights reserved"):
+      # download them from the council website and ingest them here. Personal names are redacted by hash.
+      - name: Download and ingest the documents
+        if: env.OPENROUTER_API_KEY != ''
+        run: |
+          python download.py              # fails the job if any document can't be downloaded
+          python ingest.py
+
       - name: Build the vector index from the committed embedding cache
         if: env.OPENROUTER_API_KEY != ''
         run: |
-          python index.py                 # all vectors come from data/index/cache: no embedding calls
+          python index.py                 # vectors come from data/index/cache; only changed documents are embedded
           python index.py --chunks fixed
 
       - name: Answer eval (live) with thresholds

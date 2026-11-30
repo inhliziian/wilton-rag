@@ -9,4 +9,9 @@ __pycache__/
 
 # vector DB is rebuilt from data/index/cache by index.py
 data/index/chroma/
-data/pii.local.json
+# Document texts are not published (the council's site says "All rights reserved"):
+# download.py + ingest.py rebuild them locally and in CI.
+data/processed/
+data/chunks.jsonl
+data/chunks_fixed.jsonl
+data/raw/.downloaded

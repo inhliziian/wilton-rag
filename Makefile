@@ -1,15 +1,19 @@
 # One-command run. Every target uses the project's virtual environment (.venv), created on first use.
-#   make run                  set up, build the index, answer an example question
+#   make run                  set up, download + ingest the documents, build the index, answer an example question
 #   make ask Q="..."          answer your own question (with the context the LLM saw)
 #   make eval                 live evals: retrieval + answers (API calls, about $0.55)
-#   make eval-offline         re-score the saved answers, no API key needed
+#   make eval-offline         re-score the saved answers, no API key and no documents needed
 #   make calibrate            compare the LLM judge with the human scores
-#   make corpus               re-download and re-ingest the documents (not needed: chunks are committed)
+#   make corpus               download and ingest again from scratch
+#
+# The document texts are not in the repository (the council's site is "All rights reserved"). The first
+# `make run` downloads them from the council website (~18 MB) and ingests them (~2 min); later runs reuse them.
+# Embeddings come from the committed cache, so no embedding calls are made unless a document changed.
 
 PY      := .venv/bin/python
 Q       ?= What should a councillor do if someone offers them a gift?
 
-.PHONY: run ask index eval eval-offline calibrate corpus setup clean
+.PHONY: run ask index chunks eval eval-offline calibrate corpus setup clean
 
 run: index
 	$(PY) rag.py "$(Q)" --show-context
@@ -26,9 +30,21 @@ setup: .venv/.installed
 	$(PY) -m pip install -q -r requirements.txt
 	@touch $@
 
+# 1. download the documents listed in data/sources.json (skips files already there; fails if any download fails)
+data/raw/.downloaded: data/sources.json | setup
+	$(PY) download.py
+	@touch $@
+
+# 2. clean, deduplicate, redact and chunk them (writes both chunk sets)
+chunks: data/chunks.jsonl
+
+data/chunks.jsonl: data/raw/.downloaded ingest.py data/pii.json | setup
+	$(PY) ingest.py
+
+# 3. vector index from the committed embedding cache
 index: setup data/index/chroma/.built
 
-data/index/chroma/.built: data/chunks.jsonl data/chunks_fixed.jsonl
+data/index/chroma/.built: data/chunks.jsonl
 	$(PY) index.py
 	$(PY) index.py --chunks fixed
 	@touch $@
@@ -44,8 +60,8 @@ calibrate: setup
 	$(PY) evals/calibrate.py
 
 corpus: setup
-	$(PY) download.py
-	$(PY) ingest.py
+	rm -f data/raw/.downloaded
+	$(MAKE) data/chunks.jsonl
 
 clean:
 	rm -rf data/index/chroma

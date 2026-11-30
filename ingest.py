@@ -480,24 +480,31 @@ def normalize(text: str, stats: Counter) -> str:
 # Personal data: removed before hashing, chunking and indexing
 # ---------------------------------------------------------------------------
 
-PII_LOCAL = DATA / "pii.local.json"   # the real names: gitignored, never published (pii.json has their hashes)
+# Names found by the manual audit are stored only as sha256 of the lower-cased name (data/pii.json), so the
+# repository never contains them. They are found by hashing every 2- and 3-word sequence of the text.
+PII_NAME_HASHES = ({n["sha256"] for n in json.loads(PII_CONFIG.read_text())["names"]}
+                   if PII_CONFIG.exists() else set())
+NAME_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’-]*")
 
 
-def _load_pii_names() -> list[str]:
-    expected = {n["sha256"] for n in json.loads(PII_CONFIG.read_text())["names"]} if PII_CONFIG.exists() else set()
-    if not PII_LOCAL.exists():
-        if expected:
-            log.warning("PII       %s missing: %d audited names will NOT be redacted (the committed chunks already are)",
-                        PII_LOCAL.relative_to(ROOT), len(expected))
-        return []
-    names = [n["name"] for n in json.loads(PII_LOCAL.read_text())["names"]]
-    got = {hashlib.sha256(n.strip().lower().encode()).hexdigest() for n in names}
-    if got != expected:
-        log.warning("PII       %s does not match the hashes in %s", PII_LOCAL.name, PII_CONFIG.name)
-    return names
+def _hash_name(words: list[str]) -> str:
+    return hashlib.sha256(" ".join(w.lower() for w in words).encode()).hexdigest()
 
 
-PII_NAMES = _load_pii_names()
+def find_audited_names(text: str) -> list[tuple[int, int]]:
+    """(start, end) spans of 2-3 consecutive words whose hash is in data/pii.json."""
+    words = list(NAME_WORD_RE.finditer(text))
+    spans = []
+    for i in range(len(words)):
+        for n in (2, 3):
+            seq = words[i:i + n]
+            if len(seq) < n or any(not text[a.end():b.start()].isspace() for a, b in zip(seq, seq[1:])):
+                continue
+            if _hash_name([m.group() for m in seq]) in PII_NAME_HASHES:
+                spans.append((seq[0].start(), seq[-1].end()))
+    return spans
+
+
 PROJECT_LEADS_RE = re.compile(r"(?im)^[#\s-]*Project Leads?:.*$\n?")          # councillor names per project
 CLLR_RE = re.compile(r"\b(?:Cllr|Clr)\.?\s+[A-Z][\w'-]+(?:\s+(?:[A-Z][\w'-]+|&))*")
 ORG_WORDS = r"(?:Wilton|Wiltshire|Salisbury|Town|Council|County|Parish|The|Council\w*)\b"
@@ -517,16 +524,17 @@ def redact_pii(text: str, stats: Counter) -> str:
     stats["pii_mobile_numbers"] += n
     text, n = PERSONAL_EMAIL_RE.subn("[email removed]", text)
     stats["pii_personal_emails"] += n
-    for name in PII_NAMES:
-        text, n = re.subn(rf"\b{re.escape(name)}\b", "[name removed]", text, flags=re.I)
-        stats["pii_known_names"] += n
+    spans = find_audited_names(text)
+    for a, b in sorted(spans, reverse=True):
+        text = text[:a] + "[name removed]" + text[b:]
+    stats["pii_known_names"] += len(spans)
     return text
 
 
 def pii_leftovers(text: str) -> list[str]:
     """Final check on the output: anything here means a rule is missing."""
     hits = CLLR_RE.findall(text) + MOBILE_RE.findall(text) + PERSONAL_EMAIL_RE.findall(text)
-    hits += [n for n in PII_NAMES if re.search(rf"\b{re.escape(n)}\b", text, re.I)]
+    hits += [text[a:b] for a, b in find_audited_names(text)]
     return hits
 
 

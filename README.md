@@ -25,8 +25,10 @@ make eval                   # live: retrieval eval + answer eval with judge (~$0
 make calibrate              # compare the LLM judge with human scores
 ```
 
-The chunks (`data/chunks.jsonl`) and the embedding cache are committed, so `make run` needs no download and
-no embedding calls. To rebuild the corpus from the website: `make corpus` (`download.py` + `ingest.py`).
+The document texts are **not** in the repository (see [Data source](#data-source)). The first `make run` downloads
+the 77 documents from the council website (~18 MB, `download.py`) and ingests them (~2 min, `ingest.py`); later runs
+reuse them. Embeddings come from the committed cache, so no embedding calls are made unless a document has changed
+on the website since (`data/manifest.json` records the sha256 of every file we used). `make corpus` rebuilds from scratch.
 Requires Python 3.10+ (tested with 3.12); every `make` target uses `.venv`.
 
 Single steps, without make (after `source .venv/bin/activate`):
@@ -62,9 +64,12 @@ it would be ~$0.40 per 1000 questions, at a large loss of ranking quality (recal
 
 The documents are public documents of [Wilton Town Council](https://www.wiltontowncouncil.gov.uk/) (policies,
 regulations, FOI responses, web pages), downloaded from its website for this course project. They belong to their
-authors; this project is not affiliated with or endorsed by the council. The repository holds cleaned text and chunks
-(not the original files; `download.py` fetches those), with personal data removed, and every chunk links to its
-source URL. Answers can be out of date: always check the council's current documents.
+authors; this project is not affiliated with or endorsed by the council. The website states "© Wilton Town Council.
+All rights reserved." and publishes no reuse licence, so **the repository does not contain the documents or their
+text**: it contains the list of sources (`data/sources.json`), a manifest with each file's URL, size and sha256
+(`data/manifest.json`), and the code that downloads and processes them. Derived data that does not reproduce the
+text is committed: embedding vectors, per-document metadata and statistics, short evidence phrases in the test sets,
+and the system's own answers with citations. Answers can be out of date: always check the council's current documents.
 
 ## Corpus
 
@@ -113,14 +118,13 @@ chunking, so nothing personal reaches the index:
 | Staff name after a role ("Clerk, Jane Doe") | -> "Clerk" |
 | Personal mobile numbers (`07...`) | -> `[phone removed]` |
 | Personal email domains (gmail, hotmail, ...) | -> `[email removed]` |
-| Names found by a manual audit | `[name removed]`; the names are in `data/pii.local.json` (gitignored, never published), `data/pii.json` keeps a sha256 of each and the reason |
+| Names found by a manual audit | `[name removed]`; `data/pii.json` stores only a sha256 of each (lower-cased) name and the reason, and `ingest.py` finds them by hashing every 2- and 3-word sequence, so the names are never written anywhere in the repository |
 
 Kept on purpose: organisational contacts (`clerk@wiltontowncouncil.gov.uk`, the office phone and
 postcode, helplines), company names, and historical figures on the heritage pages.
 After chunking, every chunk is scanned again and any match is logged as `PII LEFT` (0 in the current run).
 This is a pattern-plus-audit approach, not a named-entity model: a new document can bring a new name,
-which then goes into `data/pii.local.json` (and its hash and reason into `data/pii.json`).
-The committed chunks are already redacted, so only `make corpus` (a full rebuild) needs the local file.
+whose hash and reason then go into `data/pii.json`.
 
 ## Chunking strategy
 
@@ -341,10 +345,10 @@ Current results (prompt v3, judge v2): deterministic 0.95, calibrated judge corr
 | `download.py` | downloads the corpus listed in `data/sources.json`, writes `data/manifest.json` |
 | `ingest.py` | the ingestion pipeline described above |
 | `data/sources.json` | every source URL, and the reason when one is excluded |
-| `data/pii.json` | personal-data audit: sha256 of each removed name + reason (names themselves: `data/pii.local.json`, not committed) |
-| `data/chunks.jsonl` | structure-aware chunks (what gets indexed) |
-| `data/chunks_fixed.jsonl` | fixed-size baseline, for comparison only |
-| `data/processed/docs.jsonl` | cleaned full documents |
+| `data/pii.json` | personal-data audit: sha256 of each removed name + reason (the names are never stored) |
+| `data/chunks.jsonl` | structure-aware chunks (what gets indexed); generated, not committed |
+| `data/chunks_fixed.jsonl` | fixed-size baseline, for comparison only; generated, not committed |
+| `data/processed/docs.jsonl` | cleaned full documents; generated, not committed |
 | `data/ingest_manifest.json` | per-document status, dates, versions, duplicates, cleaning stats |
 | `openrouter.py` | small OpenRouter client (embeddings, rerank, chat) with cost tracking |
 | `index.py` | chunks -> embeddings (cached) -> Chroma |

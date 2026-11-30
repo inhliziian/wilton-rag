@@ -264,7 +264,9 @@ def main() -> int:
         RESULTS.mkdir(parents=True, exist_ok=True)
         with SAVED.open("w", encoding="utf-8") as f:
             for q in questions:
-                f.write(json.dumps(results[q["id"]], ensure_ascii=False) + "\n")
+                # "context" (the document text the model saw) is not saved: the documents are not published
+                saved = {k: v for k, v in results[q["id"]].items() if k != "context"}
+                f.write(json.dumps(saved, ensure_ascii=False) + "\n")
         (RESULTS / "answers.md").write_text(md)
         (RESULTS / "answers_summary.json").write_text(json.dumps(m, indent=2) + "\n")
         log.info("saved %s, answers.md, answers_summary.json", SAVED.relative_to(ROOT))
