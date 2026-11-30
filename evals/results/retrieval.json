@@ -1,0 +1,1479 @@
+[
+  {
+    "setup": "fixed / vector",
+    "chunks": "fixed",
+    "mode": "vector",
+    "current_only": true,
+    "metrics": {
+      "recall@1": 0.6071428571428571,
+      "recall@5": 0.8571428571428571,
+      "recall@10": 0.9642857142857143,
+      "mrr@10": 0.7352607709750567,
+      "stale_top1": 0
+    },
+    "questions": [
+      {
+        "id": "r01",
+        "type": "fact",
+        "rank": 1,
+        "top": "2022-2023-All-fees-Online-Copy-Mar-2023#f000",
+        "stale_top1": false
+      },
+      {
+        "id": "r02",
+        "type": "fact",
+        "rank": 1,
+        "top": "Financial-Regulations-APPROVED-August-2026-1#f011",
+        "stale_top1": false
+      },
+      {
+        "id": "r03",
+        "type": "fact",
+        "rank": 9,
+        "top": "Financial-Regulations-APPROVED-August-2026-1#f010",
+        "stale_top1": false
+      },
+      {
+        "id": "r04",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#f003",
+        "stale_top1": false
+      },
+      {
+        "id": "r05",
+        "type": "trap_version",
+        "rank": 2,
+        "top": "our-facilities__cemetery#f002",
+        "stale_top1": false
+      },
+      {
+        "id": "r06",
+        "type": "fact",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#f007",
+        "stale_top1": false
+      },
+      {
+        "id": "r07",
+        "type": "fact",
+        "rank": 1,
+        "top": "17.-Flag-Flying-Policy-Jan-2024#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r08",
+        "type": "fact",
+        "rank": 1,
+        "top": "11.-Complaints-Policy-2023#f000",
+        "stale_top1": false
+      },
+      {
+        "id": "r09",
+        "type": "fact",
+        "rank": 1,
+        "top": "CCTV-Policy-APPROVED-August-2026-1#f004",
+        "stale_top1": false
+      },
+      {
+        "id": "r10",
+        "type": "fact",
+        "rank": 1,
+        "top": "APPROVED-Signs-and-Banners-Policy-2026#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r11",
+        "type": "keyword",
+        "rank": 1,
+        "top": "WTC-Standing-Orders-ADOPTED-11052026#f005",
+        "stale_top1": false
+      },
+      {
+        "id": "r12",
+        "type": "fact",
+        "rank": 2,
+        "top": "32.-General-Reserves-Policy#f000",
+        "stale_top1": false
+      },
+      {
+        "id": "r13",
+        "type": "keyword",
+        "rank": 2,
+        "top": "27.-Pesticide-Policy-2022-06-12#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r14",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "our-facilities__tennis-courts#f000",
+        "stale_top1": false
+      },
+      {
+        "id": "r15",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "22.-Community-Grants-Policy#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r16",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#f009",
+        "stale_top1": false
+      },
+      {
+        "id": "r17",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "our-facilities__cemetery#f002",
+        "stale_top1": false
+      },
+      {
+        "id": "r18",
+        "type": "trap_version",
+        "rank": 3,
+        "top": "Community-Highways-Request-Policy-2026#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r19",
+        "type": "trap_version",
+        "rank": 3,
+        "top": "Community-Highways-Request-Policy-2026#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r20",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#f008",
+        "stale_top1": false
+      },
+      {
+        "id": "r21",
+        "type": "paraphrase",
+        "rank": 7,
+        "top": "People-Policy-Staff-Handbook-APPROVED-October-2026#f011",
+        "stale_top1": false
+      },
+      {
+        "id": "r22",
+        "type": "paraphrase",
+        "rank": null,
+        "top": "WTC-EIR-Response-Report-Castle-Meadow-Wildflower-Area-FINAL-REDACTED#f003",
+        "stale_top1": false
+      },
+      {
+        "id": "r23",
+        "type": "keyword",
+        "rank": 1,
+        "top": "2026-Health-and-Saftey-Policy#f010",
+        "stale_top1": false
+      },
+      {
+        "id": "r24",
+        "type": "paraphrase",
+        "rank": 2,
+        "top": "37.-Co-option-Policy-revised-Apr-2025#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r25",
+        "type": "trap_similar",
+        "rank": 2,
+        "top": "People-Policy-Staff-Handbook-APPROVED-October-2026#f016",
+        "stale_top1": false
+      },
+      {
+        "id": "r26",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#f011",
+        "stale_top1": false
+      },
+      {
+        "id": "r27",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-DIgnity-at-Work-Policy-APPROVED-110526#f003",
+        "stale_top1": false
+      },
+      {
+        "id": "r28",
+        "type": "paraphrase",
+        "rank": 6,
+        "top": "25-Volunteer-Policy#f001",
+        "stale_top1": false
+      }
+    ]
+  },
+  {
+    "setup": "fixed / hybrid + rerank",
+    "chunks": "fixed",
+    "mode": "hybrid_rerank",
+    "current_only": true,
+    "metrics": {
+      "recall@1": 0.7857142857142857,
+      "recall@5": 1.0,
+      "recall@10": 1.0,
+      "mrr@10": 0.8732142857142857,
+      "stale_top1": 0
+    },
+    "questions": [
+      {
+        "id": "r01",
+        "type": "fact",
+        "rank": 1,
+        "top": "2022-2023-All-fees-Online-Copy-Mar-2023#f000",
+        "stale_top1": false
+      },
+      {
+        "id": "r02",
+        "type": "fact",
+        "rank": 1,
+        "top": "Financial-Regulations-APPROVED-August-2026-1#f011",
+        "stale_top1": false
+      },
+      {
+        "id": "r03",
+        "type": "fact",
+        "rank": 1,
+        "top": "Statement-of-Internal-Control-updated-April-2025-FINAL-APPROVED#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r04",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#f003",
+        "stale_top1": false
+      },
+      {
+        "id": "r05",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r06",
+        "type": "fact",
+        "rank": 2,
+        "top": "our-facilities__cemetery#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r07",
+        "type": "fact",
+        "rank": 1,
+        "top": "17.-Flag-Flying-Policy-Jan-2024#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r08",
+        "type": "fact",
+        "rank": 1,
+        "top": "11.-Complaints-Policy-2023#f000",
+        "stale_top1": false
+      },
+      {
+        "id": "r09",
+        "type": "fact",
+        "rank": 1,
+        "top": "CCTV-Policy-APPROVED-August-2026-1#f004",
+        "stale_top1": false
+      },
+      {
+        "id": "r10",
+        "type": "fact",
+        "rank": 1,
+        "top": "APPROVED-Signs-and-Banners-Policy-2026#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r11",
+        "type": "keyword",
+        "rank": 2,
+        "top": "WTC-Scheme-of-Delegation-ADOPTED-110526#f003",
+        "stale_top1": false
+      },
+      {
+        "id": "r12",
+        "type": "fact",
+        "rank": 1,
+        "top": "32.-General-Reserves-Policy#f001",
+        "stale_top1": false
+      },
+      {
+        "id": "r13",
+        "type": "keyword",
+        "rank": 1,
+        "top": "27.-Pesticide-Policy-2022-06-12#f000",
+        "stale_top1": false
+      },
+      {
+        "id": "r14",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "our-facilities__tennis-courts#f000",
+        "stale_top1": false
+      },
+      {
+        "id": "r15",
+        "type": "paraphrase",
+        "rank": 2,
+        "top": "our-facilities__grants#f000",
+        "stale_top1": false
+      },
+      {
+        "id": "r16",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#f009",
+        "stale_top1": false
+      },
+      {
+        "id": "r17",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "our-facilities__cemetery#f002",
+        "stale_top1": false
+      },
+      {
+        "id": "r18",
+        "type": "trap_version",
+        "rank": 2,
+        "top": "Community-Highways-Request-Policy-2026#f002",
+        "stale_top1": false
+      },
+      {
+        "id": "r19",
+        "type": "trap_version",
+        "rank": 5,
+        "top": "your-council__current-projects#f003",
+        "stale_top1": false
+      },
+      {
+        "id": "r20",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#f008",
+        "stale_top1": false
+      },
+      {
+        "id": "r21",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "APPROVED-Information-Technology-IT-and-Email-Policy-Feb-2026#f005",
+        "stale_top1": false
+      },
+      {
+        "id": "r22",
+        "type": "paraphrase",
+        "rank": 4,
+        "top": "Data-Protection-Policy-ADOPTED-May-2026-#f008",
+        "stale_top1": false
+      },
+      {
+        "id": "r23",
+        "type": "keyword",
+        "rank": 1,
+        "top": "2026-Health-and-Saftey-Policy#f010",
+        "stale_top1": false
+      },
+      {
+        "id": "r24",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "37.-Co-option-Policy-revised-Apr-2025#f000",
+        "stale_top1": false
+      },
+      {
+        "id": "r25",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "31.-Expenses-Policy#f000",
+        "stale_top1": false
+      },
+      {
+        "id": "r26",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#f011",
+        "stale_top1": false
+      },
+      {
+        "id": "r27",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-DIgnity-at-Work-Policy-APPROVED-110526#f003",
+        "stale_top1": false
+      },
+      {
+        "id": "r28",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "17.-Lone-Worker-Policy#f002",
+        "stale_top1": false
+      }
+    ]
+  },
+  {
+    "setup": "structured / bm25",
+    "chunks": "structured",
+    "mode": "bm25",
+    "current_only": true,
+    "metrics": {
+      "recall@1": 0.42857142857142855,
+      "recall@5": 0.6785714285714286,
+      "recall@10": 0.8214285714285714,
+      "mrr@10": 0.5656179138321995,
+      "stale_top1": 0
+    },
+    "questions": [
+      {
+        "id": "r01",
+        "type": "fact",
+        "rank": 1,
+        "top": "2022-2023-All-fees-Online-Copy-Mar-2023#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r02",
+        "type": "fact",
+        "rank": 1,
+        "top": "Financial-Regulations-APPROVED-August-2026-1#016",
+        "stale_top1": false
+      },
+      {
+        "id": "r03",
+        "type": "fact",
+        "rank": 3,
+        "top": "36.-Online-Banking-Payment-Policy#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r04",
+        "type": "trap_version",
+        "rank": 2,
+        "top": "2022-2023-All-fees-Online-Copy-Mar-2023#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r05",
+        "type": "trap_version",
+        "rank": 2,
+        "top": "28.-Safeguarding-Policy#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r06",
+        "type": "fact",
+        "rank": 2,
+        "top": "our-facilities__cemetery#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r07",
+        "type": "fact",
+        "rank": 1,
+        "top": "17.-Flag-Flying-Policy-Jan-2024#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r08",
+        "type": "fact",
+        "rank": 9,
+        "top": "11.-Complaints-Policy-2023#005",
+        "stale_top1": false
+      },
+      {
+        "id": "r09",
+        "type": "fact",
+        "rank": 1,
+        "top": "CCTV-Policy-APPROVED-August-2026-1#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r10",
+        "type": "fact",
+        "rank": 2,
+        "top": "APPROVED-Signs-and-Banners-Policy-2026#004",
+        "stale_top1": false
+      },
+      {
+        "id": "r11",
+        "type": "keyword",
+        "rank": 1,
+        "top": "WTC-Standing-Orders-ADOPTED-11052026#007",
+        "stale_top1": false
+      },
+      {
+        "id": "r12",
+        "type": "fact",
+        "rank": 2,
+        "top": "32.-General-Reserves-Policy#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r13",
+        "type": "keyword",
+        "rank": 1,
+        "top": "27.-Pesticide-Policy-2022-06-12#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r14",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "our-facilities__tennis-courts#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r15",
+        "type": "paraphrase",
+        "rank": null,
+        "top": "our-facilities__grants#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r16",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#018",
+        "stale_top1": false
+      },
+      {
+        "id": "r17",
+        "type": "trap_version",
+        "rank": null,
+        "top": "visit#017",
+        "stale_top1": false
+      },
+      {
+        "id": "r18",
+        "type": "trap_version",
+        "rank": 7,
+        "top": "Community-Highways-Request-Policy-2026#005",
+        "stale_top1": false
+      },
+      {
+        "id": "r19",
+        "type": "trap_version",
+        "rank": null,
+        "top": "your-council__current-projects#008",
+        "stale_top1": false
+      },
+      {
+        "id": "r20",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#012",
+        "stale_top1": false
+      },
+      {
+        "id": "r21",
+        "type": "paraphrase",
+        "rank": null,
+        "top": "30-HCID-Policy#007",
+        "stale_top1": false
+      },
+      {
+        "id": "r22",
+        "type": "paraphrase",
+        "rank": 8,
+        "top": "WTC-FOI-Response-Accessibility-Final-REDACTED#008",
+        "stale_top1": false
+      },
+      {
+        "id": "r23",
+        "type": "keyword",
+        "rank": 1,
+        "top": "2026-Health-and-Saftey-Policy#023",
+        "stale_top1": false
+      },
+      {
+        "id": "r24",
+        "type": "paraphrase",
+        "rank": 2,
+        "top": "37.-Co-option-Policy-revised-Apr-2025#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r25",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "31.-Expenses-Policy#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r26",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#021",
+        "stale_top1": false
+      },
+      {
+        "id": "r27",
+        "type": "trap_similar",
+        "rank": 8,
+        "top": "WTC-DIgnity-at-Work-Policy-APPROVED-110526#005",
+        "stale_top1": false
+      },
+      {
+        "id": "r28",
+        "type": "paraphrase",
+        "rank": null,
+        "top": "Data-Protection-Policy-ADOPTED-May-2026-#012",
+        "stale_top1": false
+      }
+    ]
+  },
+  {
+    "setup": "structured / vector",
+    "chunks": "structured",
+    "mode": "vector",
+    "current_only": true,
+    "metrics": {
+      "recall@1": 0.7142857142857143,
+      "recall@5": 0.8571428571428571,
+      "recall@10": 0.9642857142857143,
+      "mrr@10": 0.7825255102040816,
+      "stale_top1": 0
+    },
+    "questions": [
+      {
+        "id": "r01",
+        "type": "fact",
+        "rank": 1,
+        "top": "2022-2023-All-fees-Online-Copy-Mar-2023#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r02",
+        "type": "fact",
+        "rank": 8,
+        "top": "Statement-of-Internal-Control-updated-April-2025-FINAL-APPROVED#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r03",
+        "type": "fact",
+        "rank": 1,
+        "top": "Statement-of-Internal-Control-updated-April-2025-FINAL-APPROVED#004",
+        "stale_top1": false
+      },
+      {
+        "id": "r04",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#007",
+        "stale_top1": false
+      },
+      {
+        "id": "r05",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#004",
+        "stale_top1": false
+      },
+      {
+        "id": "r06",
+        "type": "fact",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#011",
+        "stale_top1": false
+      },
+      {
+        "id": "r07",
+        "type": "fact",
+        "rank": 1,
+        "top": "17.-Flag-Flying-Policy-Jan-2024#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r08",
+        "type": "fact",
+        "rank": 1,
+        "top": "11.-Complaints-Policy-2023#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r09",
+        "type": "fact",
+        "rank": 1,
+        "top": "CCTV-Policy-APPROVED-August-2026-1#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r10",
+        "type": "fact",
+        "rank": 1,
+        "top": "APPROVED-Signs-and-Banners-Policy-2026#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r11",
+        "type": "keyword",
+        "rank": 2,
+        "top": "WTC-Scheme-of-Delegation-ADOPTED-110526#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r12",
+        "type": "fact",
+        "rank": 1,
+        "top": "32.-General-Reserves-Policy#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r13",
+        "type": "keyword",
+        "rank": 1,
+        "top": "27.-Pesticide-Policy-2022-06-12#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r14",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "our-facilities__tennis-courts#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r15",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "22.-Community-Grants-Policy#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r16",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#018",
+        "stale_top1": false
+      },
+      {
+        "id": "r17",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "our-facilities__cemetery#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r18",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Community-Highways-Request-Policy-2026#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r19",
+        "type": "trap_version",
+        "rank": 4,
+        "top": "Community-Highways-Request-Policy-2026#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r20",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#012",
+        "stale_top1": false
+      },
+      {
+        "id": "r21",
+        "type": "paraphrase",
+        "rank": null,
+        "top": "WTC-Standing-Orders-ADOPTED-11052026#023",
+        "stale_top1": false
+      },
+      {
+        "id": "r22",
+        "type": "paraphrase",
+        "rank": 7,
+        "top": "WTC-EIR-Response-Report-Castle-Meadow-Wildflower-Area-FINAL-REDACTED#008",
+        "stale_top1": false
+      },
+      {
+        "id": "r23",
+        "type": "keyword",
+        "rank": 1,
+        "top": "2026-Health-and-Saftey-Policy#023",
+        "stale_top1": false
+      },
+      {
+        "id": "r24",
+        "type": "paraphrase",
+        "rank": 2,
+        "top": "37.-Co-option-Policy-revised-Apr-2025#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r25",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "31.-Expenses-Policy#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r26",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#021",
+        "stale_top1": false
+      },
+      {
+        "id": "r27",
+        "type": "trap_similar",
+        "rank": 4,
+        "top": "WTC-DIgnity-at-Work-Policy-APPROVED-110526#005",
+        "stale_top1": false
+      },
+      {
+        "id": "r28",
+        "type": "paraphrase",
+        "rank": 7,
+        "top": "17.-Lone-Worker-Policy#000",
+        "stale_top1": false
+      }
+    ]
+  },
+  {
+    "setup": "structured / hybrid",
+    "chunks": "structured",
+    "mode": "hybrid",
+    "current_only": true,
+    "metrics": {
+      "recall@1": 0.4642857142857143,
+      "recall@5": 0.8928571428571429,
+      "recall@10": 0.9285714285714286,
+      "mrr@10": 0.6366496598639456,
+      "stale_top1": 0
+    },
+    "questions": [
+      {
+        "id": "r01",
+        "type": "fact",
+        "rank": 1,
+        "top": "2022-2023-All-fees-Online-Copy-Mar-2023#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r02",
+        "type": "fact",
+        "rank": 2,
+        "top": "Statement-of-Internal-Control-updated-April-2025-FINAL-APPROVED#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r03",
+        "type": "fact",
+        "rank": 2,
+        "top": "36.-Online-Banking-Payment-Policy#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r04",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#007",
+        "stale_top1": false
+      },
+      {
+        "id": "r05",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#004",
+        "stale_top1": false
+      },
+      {
+        "id": "r06",
+        "type": "fact",
+        "rank": 2,
+        "top": "our-facilities__cemetery#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r07",
+        "type": "fact",
+        "rank": 1,
+        "top": "17.-Flag-Flying-Policy-Jan-2024#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r08",
+        "type": "fact",
+        "rank": 5,
+        "top": "11.-Complaints-Policy-2023#005",
+        "stale_top1": false
+      },
+      {
+        "id": "r09",
+        "type": "fact",
+        "rank": 1,
+        "top": "CCTV-Policy-APPROVED-August-2026-1#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r10",
+        "type": "fact",
+        "rank": 2,
+        "top": "APPROVED-Signs-and-Banners-Policy-2026#004",
+        "stale_top1": false
+      },
+      {
+        "id": "r11",
+        "type": "keyword",
+        "rank": 1,
+        "top": "WTC-Standing-Orders-ADOPTED-11052026#007",
+        "stale_top1": false
+      },
+      {
+        "id": "r12",
+        "type": "fact",
+        "rank": 2,
+        "top": "32.-General-Reserves-Policy#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r13",
+        "type": "keyword",
+        "rank": 1,
+        "top": "27.-Pesticide-Policy-2022-06-12#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r14",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "our-facilities__tennis-courts#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r15",
+        "type": "paraphrase",
+        "rank": 5,
+        "top": "your-council__current-projects#010",
+        "stale_top1": false
+      },
+      {
+        "id": "r16",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#018",
+        "stale_top1": false
+      },
+      {
+        "id": "r17",
+        "type": "trap_version",
+        "rank": null,
+        "top": "Cemetery-Policy-APPROVED-November-2026#013",
+        "stale_top1": false
+      },
+      {
+        "id": "r18",
+        "type": "trap_version",
+        "rank": 3,
+        "top": "Community-Highways-Request-Policy-2026#005",
+        "stale_top1": false
+      },
+      {
+        "id": "r19",
+        "type": "trap_version",
+        "rank": 7,
+        "top": "Community-Highways-Request-Policy-2026#004",
+        "stale_top1": false
+      },
+      {
+        "id": "r20",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#012",
+        "stale_top1": false
+      },
+      {
+        "id": "r21",
+        "type": "paraphrase",
+        "rank": 5,
+        "top": "People-Policy-Staff-Handbook-APPROVED-October-2026#023",
+        "stale_top1": false
+      },
+      {
+        "id": "r22",
+        "type": "paraphrase",
+        "rank": 2,
+        "top": "WTC-FOI-Response-Accessibility-Final-REDACTED#008",
+        "stale_top1": false
+      },
+      {
+        "id": "r23",
+        "type": "keyword",
+        "rank": 1,
+        "top": "2026-Health-and-Saftey-Policy#023",
+        "stale_top1": false
+      },
+      {
+        "id": "r24",
+        "type": "paraphrase",
+        "rank": 2,
+        "top": "37.-Co-option-Policy-revised-Apr-2025#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r25",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "31.-Expenses-Policy#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r26",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#021",
+        "stale_top1": false
+      },
+      {
+        "id": "r27",
+        "type": "trap_similar",
+        "rank": 4,
+        "top": "WTC-DIgnity-at-Work-Policy-APPROVED-110526#005",
+        "stale_top1": false
+      },
+      {
+        "id": "r28",
+        "type": "paraphrase",
+        "rank": null,
+        "top": "WTC-Standing-Orders-ADOPTED-11052026#021",
+        "stale_top1": false
+      }
+    ]
+  },
+  {
+    "setup": "structured / hybrid + rerank",
+    "chunks": "structured",
+    "mode": "hybrid_rerank",
+    "current_only": true,
+    "metrics": {
+      "recall@1": 0.8214285714285714,
+      "recall@5": 1.0,
+      "recall@10": 1.0,
+      "mrr@10": 0.8898809523809524,
+      "stale_top1": 0
+    },
+    "questions": [
+      {
+        "id": "r01",
+        "type": "fact",
+        "rank": 1,
+        "top": "2022-2023-All-fees-Online-Copy-Mar-2023#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r02",
+        "type": "fact",
+        "rank": 1,
+        "top": "Financial-Regulations-APPROVED-August-2026-1#016",
+        "stale_top1": false
+      },
+      {
+        "id": "r03",
+        "type": "fact",
+        "rank": 1,
+        "top": "Statement-of-Internal-Control-updated-April-2025-FINAL-APPROVED#004",
+        "stale_top1": false
+      },
+      {
+        "id": "r04",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#007",
+        "stale_top1": false
+      },
+      {
+        "id": "r05",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#004",
+        "stale_top1": false
+      },
+      {
+        "id": "r06",
+        "type": "fact",
+        "rank": 2,
+        "top": "our-facilities__cemetery#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r07",
+        "type": "fact",
+        "rank": 1,
+        "top": "17.-Flag-Flying-Policy-Jan-2024#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r08",
+        "type": "fact",
+        "rank": 1,
+        "top": "11.-Complaints-Policy-2023#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r09",
+        "type": "fact",
+        "rank": 1,
+        "top": "CCTV-Policy-APPROVED-August-2026-1#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r10",
+        "type": "fact",
+        "rank": 1,
+        "top": "APPROVED-Signs-and-Banners-Policy-2026#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r11",
+        "type": "keyword",
+        "rank": 2,
+        "top": "WTC-Scheme-of-Delegation-ADOPTED-110526#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r12",
+        "type": "fact",
+        "rank": 1,
+        "top": "32.-General-Reserves-Policy#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r13",
+        "type": "keyword",
+        "rank": 1,
+        "top": "27.-Pesticide-Policy-2022-06-12#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r14",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "our-facilities__tennis-courts#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r15",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "22.-Community-Grants-Policy#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r16",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#018",
+        "stale_top1": false
+      },
+      {
+        "id": "r17",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "our-facilities__cemetery#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r18",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Community-Highways-Request-Policy-2026#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r19",
+        "type": "trap_version",
+        "rank": 4,
+        "top": "your-council__current-projects#008",
+        "stale_top1": false
+      },
+      {
+        "id": "r20",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#012",
+        "stale_top1": false
+      },
+      {
+        "id": "r21",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "APPROVED-Information-Technology-IT-and-Email-Policy-Feb-2026#012",
+        "stale_top1": false
+      },
+      {
+        "id": "r22",
+        "type": "paraphrase",
+        "rank": 3,
+        "top": "APPROVED-Information-Technology-IT-and-Email-Policy-Feb-2026#012",
+        "stale_top1": false
+      },
+      {
+        "id": "r23",
+        "type": "keyword",
+        "rank": 1,
+        "top": "2026-Health-and-Saftey-Policy#023",
+        "stale_top1": false
+      },
+      {
+        "id": "r24",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "37.-Co-option-Policy-revised-Apr-2025#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r25",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "31.-Expenses-Policy#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r26",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#021",
+        "stale_top1": false
+      },
+      {
+        "id": "r27",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-DIgnity-at-Work-Policy-APPROVED-110526#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r28",
+        "type": "paraphrase",
+        "rank": 3,
+        "top": "17.-Lone-Worker-Policy#004",
+        "stale_top1": false
+      }
+    ]
+  },
+  {
+    "setup": "structured / hybrid + rerank, no version filter",
+    "chunks": "structured",
+    "mode": "hybrid_rerank",
+    "current_only": false,
+    "metrics": {
+      "recall@1": 0.7857142857142857,
+      "recall@5": 0.9642857142857143,
+      "recall@10": 1.0,
+      "mrr@10": 0.8670634920634921,
+      "stale_top1": 1
+    },
+    "questions": [
+      {
+        "id": "r01",
+        "type": "fact",
+        "rank": 1,
+        "top": "2022-2023-All-fees-Online-Copy-Mar-2023#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r02",
+        "type": "fact",
+        "rank": 1,
+        "top": "Financial-Regulations-APPROVED-August-2026-1#016",
+        "stale_top1": false
+      },
+      {
+        "id": "r03",
+        "type": "fact",
+        "rank": 1,
+        "top": "Statement-of-Internal-Control-updated-April-2025-FINAL-APPROVED#004",
+        "stale_top1": false
+      },
+      {
+        "id": "r04",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#007",
+        "stale_top1": false
+      },
+      {
+        "id": "r05",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#004",
+        "stale_top1": false
+      },
+      {
+        "id": "r06",
+        "type": "fact",
+        "rank": 2,
+        "top": "our-facilities__cemetery#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r07",
+        "type": "fact",
+        "rank": 1,
+        "top": "17.-Flag-Flying-Policy-Jan-2024#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r08",
+        "type": "fact",
+        "rank": 1,
+        "top": "11.-Complaints-Policy-2023#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r09",
+        "type": "fact",
+        "rank": 1,
+        "top": "CCTV-Policy-APPROVED-August-2026-1#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r10",
+        "type": "fact",
+        "rank": 1,
+        "top": "APPROVED-Signs-and-Banners-Policy-2026#003",
+        "stale_top1": false
+      },
+      {
+        "id": "r11",
+        "type": "keyword",
+        "rank": 2,
+        "top": "WTC-Scheme-of-Delegation-ADOPTED-110526#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r12",
+        "type": "fact",
+        "rank": 1,
+        "top": "32.-General-Reserves-Policy#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r13",
+        "type": "keyword",
+        "rank": 1,
+        "top": "27.-Pesticide-Policy-2022-06-12#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r14",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "our-facilities__tennis-courts#000",
+        "stale_top1": false
+      },
+      {
+        "id": "r15",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "22.-Community-Grants-Policy#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r16",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#018",
+        "stale_top1": false
+      },
+      {
+        "id": "r17",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "our-facilities__cemetery#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r18",
+        "type": "trap_version",
+        "rank": 2,
+        "top": "APPROVED-Highways-Request-Policy-March-2026#003",
+        "stale_top1": true
+      },
+      {
+        "id": "r19",
+        "type": "trap_version",
+        "rank": 9,
+        "top": "your-council__current-projects#008",
+        "stale_top1": false
+      },
+      {
+        "id": "r20",
+        "type": "trap_version",
+        "rank": 1,
+        "top": "Cemetery-Policy-APPROVED-November-2026#012",
+        "stale_top1": false
+      },
+      {
+        "id": "r21",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "APPROVED-Information-Technology-IT-and-Email-Policy-Feb-2026#012",
+        "stale_top1": false
+      },
+      {
+        "id": "r22",
+        "type": "paraphrase",
+        "rank": 3,
+        "top": "APPROVED-Information-Technology-IT-and-Email-Policy-Feb-2026#012",
+        "stale_top1": false
+      },
+      {
+        "id": "r23",
+        "type": "keyword",
+        "rank": 1,
+        "top": "2026-Health-and-Saftey-Policy#023",
+        "stale_top1": false
+      },
+      {
+        "id": "r24",
+        "type": "paraphrase",
+        "rank": 1,
+        "top": "37.-Co-option-Policy-revised-Apr-2025#001",
+        "stale_top1": false
+      },
+      {
+        "id": "r25",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "31.-Expenses-Policy#002",
+        "stale_top1": false
+      },
+      {
+        "id": "r26",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-Code-of-Conduct-ADOPTED-May-2026#021",
+        "stale_top1": false
+      },
+      {
+        "id": "r27",
+        "type": "trap_similar",
+        "rank": 1,
+        "top": "WTC-DIgnity-at-Work-Policy-APPROVED-110526#006",
+        "stale_top1": false
+      },
+      {
+        "id": "r28",
+        "type": "paraphrase",
+        "rank": 3,
+        "top": "17.-Lone-Worker-Policy#004",
+        "stale_top1": false
+      }
+    ]
+  }
+]

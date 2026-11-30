@@ -6,3 +6,6 @@ data/raw/
 __pycache__/
 *.pyc
 .DS_Store
+
+# vector DB is rebuilt from data/index/cache by index.py
+data/index/chroma/

@@ -538,12 +538,14 @@ def _month_num(s: str) -> int:
 def clean_title(raw: str) -> str:
     t = re.sub(r"\.pdf$", "", raw, flags=re.I)
     t = re.sub(r"^\d+\.?-?", "", t)               # "17.-", "25-"
-    t = re.sub(r"[-_]+", " ", t)
+    t = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", t)     # "FireSafetyPolicy" -> "Fire Safety Policy"
+    t = re.sub(r"\bCo-option\b", "Co_option", t, flags=re.I)
+    t = re.sub(r"[-]+", " ", t)
     t = re.sub(rf"\b{MON_RE}\b", " ", t, flags=re.I)
     t = re.sub(r"\b(19|20)\d{2}\b|\b\d{6,8}\b|\b\d{1,2}\b", " ", t)
     words = [w for w in t.split() if w.lower() not in NOISE_WORDS]
     t = " ".join(words).strip()
-    t = t.replace("Saftey", "Safety").replace("DIgnity", "Dignity")
+    t = t.replace("Saftey", "Safety").replace("DIgnity", "Dignity").replace("Co_option", "Co-option").replace("_", " ")
     return t[:1].upper() + t[1:] if t else raw
 
 
@@ -882,8 +884,16 @@ def process(entry: dict) -> Doc:
 
     if d.format == "pdf":
         pdf_title = info.get("pdf_title", "")
+        from_name = clean_title(Path(d.file).name)
         good = pdf_title and len(pdf_title) > 5 and not re.search(r"\.docx?$|microsoft|untitled", pdf_title, re.I)
-        d.title = pdf_title.strip() if good else clean_title(Path(d.file).name)
+        # The metadata title is often a leftover from a template or a working file
+        # ("BURNTWOOD TOWN COUNCIL", "EW General handbook SM"): trust it only when it
+        # shares at least half of the key words of the file name.
+        name_words = title_key(from_name)
+        agrees = bool(good) and len(title_key(pdf_title) & name_words) >= max(1, len(name_words) / 2)
+        if good and not agrees:
+            log.warning("TITLE      metadata title %r does not match the file name, using %r", pdf_title, from_name)
+        d.title = pdf_title.strip() if agrees else from_name
     else:
         d.title = re.sub(r"\s*[-–|]\s*Wilton Town Council\s*$", "", info.get("html_title", "")).strip()
     d.doc_type = guess_type(d.file, d.title)

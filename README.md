@@ -6,7 +6,8 @@ financial regulations, standing orders, FOI responses and the council's web page
 Answers must cite the document and section they come from, and say "I don't know"
 when the documents do not cover the question.
 
-Status: **step 1 (corpus, ingestion, chunking) done.** Index, RAG and evals are next.
+Status: **step 1 (corpus, ingestion, chunking) and step 2 (index, hybrid search, retrieval eval) done.**
+RAG answers and answer evals are next.
 
 ```
 documents (PDF / HTML) -> cleaning -> chunks + metadata -> vector DB (hybrid + rerank) -> answer with sources -> evals in CI
@@ -22,6 +23,12 @@ python download.py        # fetch the corpus into data/raw/ (about 18 MB, ~2 min
 python ingest.py          # clean, deduplicate, chunk -> data/chunks.jsonl
 python ingest.py -v       # same, with every heading, dropped line and chunk in the log
 python ingest.py --only Biodiversity   # one document, prints its chunks, writes nothing
+
+cp .env.example .env      # then put your OpenRouter key in .env (never commit .env)
+python index.py           # embeddings (cached in git, so ~free) -> Chroma vector DB
+python index.py --chunks fixed         # the fixed-size baseline, for the comparison
+python search.py "How long are CCTV recordings kept?"
+python evals/retrieval_eval.py         # recall@k / MRR for 7 setups (~$0.14, rerank calls)
 ```
 
 ## Corpus
@@ -136,6 +143,78 @@ Example, `Biodiversity-Policy.pdf`: fixed-size gives 2 chunks, the first ending 
 `date` comes from the file name, the document header, the page metadata or the upload folder (in that order),
 and `data/ingest_manifest.json` records which one was used.
 
+## Index and search (step 2)
+
+```
+question ─┬─> BM25 (keywords, top 30) ───────┐
+          └─> vector search (Chroma, top 30) ─┴─> RRF fusion ─> reranker (top 30 -> k) ─> chunks
+                         metadata filters apply to both retrievers
+```
+
+**Embeddings** (`index.py`): `qwen/qwen3-embedding-8b` through OpenRouter (4096 dimensions). It ranks high on
+the MTEB retrieval benchmark, costs about $0.0005 for the whole corpus, and needs no local RAM.
+Each chunk is embedded with a contextual header, `title > section`, in front of its text, so a chunk such as
+"- take reasonable care of others" still says which policy it belongs to. Answers cite the plain text.
+Vectors are cached in `data/index/cache/*.npz` by sha256 of the embedded text: re-running costs nothing unless
+a chunk changed, and the cache is committed so CI does not re-embed the corpus. The Chroma database
+(`data/index/chroma/`, cosine distance) is rebuilt from the cache in seconds and is not committed.
+
+**Hybrid search** (`search.py`):
+- BM25 (`rank_bm25`) over the same header + text. The tokenizer keeps clause numbers (`9.1`), amounts and codes
+  (`fc291`) whole, and also indexes the parts of hyphenated words (`glyphosate-based`).
+- Vector search in Chroma.
+- **Reciprocal Rank Fusion**: `score = Σ 1 / (60 + rank)` over both lists. It needs no score calibration
+  between BM25 and cosine, which are on different scales.
+- **Reranking**: the 30 fused candidates go to a cross-encoder (`cohere/rerank-v3.5`, $0.002 per query), which
+  reads the question and each chunk together and returns the final order.
+
+**Metadata filters** (on both retrievers, in Chroma `where` and in BM25):
+`current_only` (default on: superseded policy versions are hidden), `doc_type`, `since_year`, `format`.
+
+```bash
+python search.py "tree works" --type policy --since 2025      # filters
+python search.py "burial rights" --include-old                # also search superseded versions
+python search.py "petty cash" --mode bm25 -v                  # one retriever only
+```
+Every hit prints its rank at each stage, e.g. `ranks={'bm25': 24, 'vector': 2, 'fused': 4, 'rerank': 2}`.
+
+### Retrieval eval
+
+`evals/retrieval.jsonl`: 28 questions, each with the expected document and an **evidence phrase** that the
+correct chunk must contain (optionally `also_ok` alternatives). Matching on text, not chunk ids, lets one test
+set score both chunkings. Question types: `fact` (9), `paraphrase` (6, the question uses other words than the
+document), `keyword` (3), `trap_version` (6, an old and a new version of the same policy), `trap_similar`
+(4, a similar section in another document, e.g. gifts rules for councillors vs for staff).
+`python evals/retrieval_eval.py` writes `evals/results/retrieval.md` (with the rank per question) and `.json`.
+
+| Setup (28 questions, k=10) | recall@1 | recall@5 | recall@10 | MRR@10 | old version ranked first |
+|---|---|---|---|---|---|
+| fixed-size / vector | 0.61 | 0.86 | 0.96 | 0.74 | 0 |
+| fixed-size / hybrid + rerank | 0.79 | **1.00** | **1.00** | 0.87 | 0 |
+| structured / BM25 only | 0.43 | 0.68 | 0.82 | 0.57 | 0 |
+| structured / vector only | 0.71 | 0.86 | 0.96 | 0.78 | 0 |
+| structured / hybrid (RRF, no rerank) | 0.46 | 0.89 | 0.93 | 0.64 | 0 |
+| **structured / hybrid + rerank** (default) | **0.82** | **1.00** | **1.00** | **0.89** | 0 |
+| structured / hybrid + rerank, no version filter | 0.79 | 0.96 | 1.00 | 0.87 | **1** |
+
+What this shows:
+- **Rerank is the biggest win.** Hybrid without rerank has the best recall@5 of the cheap setups but a poor
+  first place (0.46): RRF puts a chunk that both retrievers like moderately above one that one retriever
+  likes a lot. The reranker turns that candidate list into the best first place (0.82).
+- **Hybrid beats either retriever alone** in recall: BM25 misses paraphrases (r15, r21, r28), vector search
+  misses exact terms (r02 petty cash: rank 7 vector, 1 BM25). Fusion keeps both in the candidate list.
+- **Structured vs fixed-size chunks**: with the same pipeline, structured chunks rank the answer first more
+  often (0.82 vs 0.79, MRR 0.89 vs 0.87) and are half the size (213 vs 420 tokens), so more of them fit in the
+  answer context. Fixed chunks win on r28, where the answer spans two short clauses that one 450-token chunk
+  holds together. On 28 questions this is a small difference; the clearer gain is in citations (section + page).
+- **The version filter matters**: in r18 the March 2026 Highways policy has the same text as its replacement;
+  without the filter the superseded version is ranked first.
+- Hardest questions: r19 (rank 4, the councillor-support clause is one line inside a long chunk) and
+  r22 (rank 3, the FOI deadline is only stated inside the CCTV policy).
+
+Limits: 28 questions is a small test set (one question = 0.036 recall), the questions were written by us,
+not by real residents, and `reviewed` must be set by a person before the numbers count.
+
 ## Files
 
 | Path | What |
@@ -148,3 +227,9 @@ and `data/ingest_manifest.json` records which one was used.
 | `data/chunks_fixed.jsonl` | fixed-size baseline, for comparison only |
 | `data/processed/docs.jsonl` | cleaned full documents |
 | `data/ingest_manifest.json` | per-document status, dates, versions, duplicates, cleaning stats |
+| `openrouter.py` | small OpenRouter client (embeddings, rerank, chat) with cost tracking |
+| `index.py` | chunks -> embeddings (cached) -> Chroma |
+| `search.py` | hybrid search: BM25 + vector, RRF, rerank, metadata filters |
+| `data/index/cache/` | embedding cache, committed so nobody re-embeds the corpus |
+| `evals/retrieval.jsonl` | retrieval test set |
+| `evals/retrieval_eval.py` | recall@k / MRR over the setups -> `evals/results/` |
