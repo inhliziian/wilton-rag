@@ -6,8 +6,8 @@ financial regulations, standing orders, FOI responses and the council's web page
 Answers must cite the document and section they come from, and say "I don't know"
 when the documents do not cover the question.
 
-Status: **steps 1-3 done**: corpus and chunking, hybrid search with a retrieval eval, answers with citations.
-Answer evals and CI (step 4) are next.
+Status: **all four steps done**: corpus and chunking, hybrid search with a retrieval eval, answers with citations,
+answer evals in CI. Results and error analysis: [REPORT.md](REPORT.md).
 
 ```
 documents (PDF / HTML) -> cleaning -> chunks + metadata -> vector DB (hybrid + rerank) -> answer with sources -> evals in CI
@@ -17,18 +17,29 @@ documents (PDF / HTML) -> cleaning -> chunks + metadata -> vector DB (hybrid + r
 ## Quick start
 
 ```bash
-python -m venv .venv && source .venv/bin/activate   # Python 3.10+
-pip install -r requirements.txt
-python download.py        # fetch the corpus into data/raw/ (about 18 MB, ~2 min)
-python ingest.py          # clean, deduplicate, chunk -> data/chunks.jsonl
-python ingest.py -v       # same, with every heading, dropped line and chunk in the log
-python ingest.py --only Biodiversity   # one document, prints its chunks, writes nothing
+cp .env.example .env        # put your OpenRouter key in .env (never commit .env)
+make run                    # one command: venv + install + index + answer an example question
+make ask Q="How long are CCTV recordings kept?"
+make eval-offline           # re-score the saved answers, no key, no cost (what CI runs on every push)
+make eval                   # live: retrieval eval + answer eval with judge (~$0.55)
+make calibrate              # compare the LLM judge with human scores
+```
 
-cp .env.example .env      # then put your OpenRouter key in .env (never commit .env)
+The chunks (`data/chunks.jsonl`) and the embedding cache are committed, so `make run` needs no download and
+no embedding calls. To rebuild the corpus from the website: `make corpus` (`download.py` + `ingest.py`).
+Requires Python 3.10+ (tested with 3.12); every `make` target uses `.venv`.
+
+Single steps, without make (after `source .venv/bin/activate`):
+
+```bash
+python download.py        # fetch the corpus into data/raw/ (about 18 MB, ~2 min)
+python ingest.py          # clean, deduplicate, chunk -> data/chunks.jsonl (-v: every heading and chunk in the log)
+python ingest.py --only Biodiversity   # one document, prints its chunks, writes nothing
 python index.py           # embeddings (cached in git, so ~free) -> Chroma vector DB
-python index.py --chunks fixed         # the fixed-size baseline, for the comparison
 python search.py "How long are CCTV recordings kept?"
-python evals/retrieval_eval.py         # recall@k / MRR for 7 setups (~$0.14, rerank calls)
+python rag.py "..." --show-context
+python evals/retrieval_eval.py
+python evals/answer_eval.py [--offline] [--check]
 ```
 
 ## Corpus
@@ -231,7 +242,7 @@ question -> hybrid + rerank (top 10) -> gate: top score < 0.25? -> "I don't know
                      context: best-first chunks, <= 6 chunks and <= 2500 tokens
                                           |
                                           v
-                     LLM (claude-haiku-5.5, temperature 0, prompts/answer_v2.md)
+                     LLM (claude-haiku-5.5, temperature 0, no thinking, prompts/answer_v3.md)
                                           |
                                           v
                      answer with [n] after every sentence -> citation check -> sources list
@@ -257,9 +268,45 @@ plus $0.002 for the rerank.
    about the Clerk's salary increments is close), is caught by the LLM: "I don't know. The sources do not state
    the Town Clerk's salary, but they say the Town Clerk may recommend salary increments for Council approval [1]."
 
-**Prompt versions.** `prompts/answer_v1.md`, `prompts/answer_v2.md` (default), with the reasons for every change in
-[`prompts/CHANGELOG.md`](prompts/CHANGELOG.md). v2 fixed a false "I don't know" (mileage "at current HMRC rates"
-is an answer) and uncited first sentences.
+**Prompt versions.** `prompts/answer_v1.md`, `answer_v2.md`, `answer_v3.md` (default), with the reasons and
+measured effect of every change in [`prompts/CHANGELOG.md`](prompts/CHANGELOG.md). v2 fixed a false "I don't know"
+(mileage "at current HMRC rates" is an answer) and uncited first sentences; v3, found by the answer eval, allows
+the direct consequence of a rule ("under 12 must be accompanied" -> "12 and over may visit alone") and keeps the
+source's strength of wording.
+
+## Evals and CI (step 4)
+
+**Test set** `evals/answers.jsonl`: 38 questions. 28 answerable (fact, paraphrase, keyword, 6 old-version traps,
+4 similar-document traps) and 10 unanswerable (Tesco opening hours, Town Clerk salary, allotment rent...).
+Each has a reference answer, the acceptable documents, key facts that must appear (`must_include`), known
+wrong facts that must not (`must_not_include`, e.g. "50 years" from the superseded cemetery policy) and
+documents that must not be cited (`forbidden_docs`, e.g. the staff gift rules for a councillor question).
+
+**Scoring** (`evals/answer_eval.py`):
+1. *Deterministic checks*, plain code: right document cited, no forbidden document, key facts present,
+   no wrong facts, every sentence cited, "I don't know" exactly when expected.
+2. *LLM judge* (`anthropic/claude-sonnet-5.5`, `prompts/judge_correctness_v1.md`): 2 correct / 1 partly / 0 wrong
+   against the reference answer.
+3. *Faithfulness* (`prompts/judge_faithfulness_v1.md`): each cited sentence against the sources the answer
+   model saw; catches claims that are wrong but not covered by the reference.
+4. *Calibration* (`evals/calibrate.py`): a person scores 12 answers in `evals/human_labels.jsonl` without seeing
+   the judge's scores; the judge must agree on >= 80% with Cohen's kappa >= 0.6.
+
+**Thresholds** (`evals/thresholds.json`, set before the first run): deterministic pass >= 0.8, unanswerable ->
+"I don't know" >= 0.8, false "I don't know" <= 0.1, known wrong facts = 0, judge correct >= 0.8,
+faithfulness >= 0.9. `--check` exits 1 when one is broken.
+
+**CI** (GitHub Actions):
+
+| Workflow | When | API key | What |
+|---|---|---|---|
+| `evals-offline.yml` | every push and pull request (also from forks) | none | re-scores the saved answers in `evals/results/answers.jsonl` with the current checks and thresholds |
+| `evals-live.yml` | push to `main` that changes the code, prompts, chunks or test set; or by hand | repository secret `OPENROUTER_API_KEY` (a separate CI key with a spending limit) | builds the index from the committed cache, answers and judges all 38 questions, applies the thresholds, uploads the results |
+
+Pull requests never receive the key; without the secret the live job falls back to the offline eval.
+
+Current results (prompt v3): deterministic 0.97, judge correct 0.95 (0 wrong), faithfulness 0.96,
+10/10 unanswerable -> "I don't know", 0 false "I don't know". Details and error analysis in [REPORT.md](REPORT.md).
 
 ## Files
 
@@ -281,3 +328,11 @@ is an answer) and uncited first sentences.
 | `evals/retrieval_eval.py` | recall@k / MRR over the setups -> `evals/results/` |
 | `rag.py` | answers: search, token-budgeted context, LLM, citation check, "I don't know" |
 | `prompts/` | versioned answer prompts and their `CHANGELOG.md` |
+| `evals/answers.jsonl` | answer test set (38 questions) |
+| `evals/answer_eval.py` | deterministic checks + LLM judge + faithfulness, live or offline, thresholds |
+| `evals/thresholds.json` | CI limits |
+| `evals/calibrate.py`, `evals/human_labels.jsonl` | judge calibration against human scores |
+| `evals/results/` | latest results: `retrieval.md`, `answers.md`, `answers.jsonl` (saved answers for offline CI) |
+| `.github/workflows/` | offline and live eval workflows |
+| `Makefile` | one-command run and eval targets |
+| `REPORT.md` | metrics and error analysis |

@@ -1,0 +1,10 @@
+{
+  "_note": "CI fails if a metric breaks its limit. Set before the first full run, as targets; see README.",
+  "deterministic_pass": {"min": 0.8},
+  "idk_recall": {"min": 0.8},
+  "false_idk": {"max": 0.1},
+  "wrong_facts": {"max": 0},
+  "forbidden_doc_cited": {"max": 1},
+  "judge_correct": {"min": 0.8},
+  "faithfulness": {"min": 0.9}
+}

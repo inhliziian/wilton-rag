@@ -84,8 +84,11 @@ def rerank(query: str, documents: list[str], model: str, top_n: int | None = Non
 
 
 def chat(messages: list[dict], model: str, **kwargs) -> tuple[str, dict]:
+    """Returns (text, usage); usage["finish_reason"] is "length" when max_tokens cut the reply."""
     data = _post("/chat/completions", {"model": model, "messages": messages, **kwargs})
-    return data["choices"][0]["message"]["content"], data.get("usage") or {}
+    choice = data["choices"][0]
+    usage = dict(data.get("usage") or {}, finish_reason=choice.get("finish_reason"))
+    return choice["message"]["content"] or "", usage
 
 
 def cost_summary() -> str:

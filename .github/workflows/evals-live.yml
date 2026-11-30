@@ -1,0 +1,76 @@
+# Live evals: real API calls through OpenRouter (about $0.40 per run).
+# Runs only on main, and only when something that changes the answers changed, or by hand
+# (Actions -> "evals (live)" -> Run workflow). Pull requests never get the key.
+# The key is the repository secret OPENROUTER_API_KEY: a separate CI key with a spending limit.
+# Without the secret the job falls back to the offline eval instead of failing.
+name: evals (live)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - rag.py
+      - search.py
+      - index.py
+      - openrouter.py
+      - prompts/**
+      - data/chunks.jsonl
+      - evals/answers.jsonl
+      - evals/answer_eval.py
+      - evals/thresholds.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-live
+  cancel-in-progress: false
+
+jobs:
+  live-evals:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: No key -> offline eval only
+        if: env.OPENROUTER_API_KEY == ''
+        run: |
+          echo "::warning::OPENROUTER_API_KEY secret not set, running the offline eval instead"
+          python evals/answer_eval.py --offline --check
+
+      - name: Build the vector index from the committed embedding cache
+        if: env.OPENROUTER_API_KEY != ''
+        run: |
+          python index.py                 # all vectors come from data/index/cache: no embedding calls
+          python index.py --chunks fixed
+
+      - name: Answer eval (live) with thresholds
+        if: env.OPENROUTER_API_KEY != ''
+        run: python evals/answer_eval.py --check
+
+      - name: Report in the job summary
+        if: always()
+        run: |
+          if [ -f evals/results/answers.md ]; then
+            sed -n '1,/^## Per question/p' evals/results/answers.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep the results
+        if: always() && env.OPENROUTER_API_KEY != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: answer-eval-results
+          path: evals/results/

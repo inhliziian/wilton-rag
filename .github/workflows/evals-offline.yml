@@ -1,0 +1,40 @@
+# Runs on every push and pull request, including pull requests from forks.
+# No API key and no cost: re-scores the saved answers in evals/results/answers.jsonl with the current
+# test set, checks and thresholds (evals/thresholds.json). Fails the build if a threshold is broken.
+name: evals (offline)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Compile all scripts
+        run: python -m compileall -q *.py evals/*.py
+
+      - name: Answer eval (offline, saved answers) with thresholds
+        run: python evals/answer_eval.py --offline --check
+
+      - name: Report in the job summary
+        if: always()
+        run: |
+          if [ -f evals/results/answers.md ]; then
+            sed -n '1,/^## Per question/p' evals/results/answers.md >> "$GITHUB_STEP_SUMMARY"
+          fi

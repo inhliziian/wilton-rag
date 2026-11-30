@@ -1,0 +1,27 @@
+{
+  "questions": 38,
+  "answerable": 28,
+  "unanswerable": 10,
+  "deterministic_pass": 0.974,
+  "cites_expected_doc": 1.0,
+  "key_facts": 1.0,
+  "wrong_facts": 0,
+  "forbidden_doc_cited": 0,
+  "fully_cited": 0.964,
+  "idk_recall": 1.0,
+  "false_idk": 0.0,
+  "idk_by_gate": 7,
+  "pass_by_type": {
+    "fact": 1.0,
+    "keyword": 1.0,
+    "paraphrase": 0.833,
+    "trap_similar": 1.0,
+    "trap_version": 1.0,
+    "unanswerable": 1.0
+  },
+  "judge_correct": 0.947,
+  "judge_mean_score": 0.974,
+  "judge_wrong": 0,
+  "faithfulness": 0.963,
+  "unfaithful_answers": 3
+}

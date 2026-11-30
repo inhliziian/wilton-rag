@@ -29,7 +29,7 @@ from search import Filters, Hit, Searcher
 ROOT = Path(__file__).parent
 PROMPTS = ROOT / "prompts"
 
-DEFAULT_PROMPT = "answer_v2"
+DEFAULT_PROMPT = "answer_v3"
 DEFAULT_LLM = "anthropic/claude-haiku-5.5"
 CANDIDATES = 10        # reranked hits considered for the context
 MAX_CHUNKS = 6         # at most this many chunks in the context ...
@@ -158,8 +158,13 @@ def answer(question: str, searcher: Searcher, prompt: str = DEFAULT_PROMPT, mode
     context = "\n\n".join(source_block(s.n, h) for s, (h, _) in zip(sources, chosen))
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": user.format(sources=context, question=question)}]
-    text, usage = openrouter.chat(messages, model, temperature=0, max_tokens=600)
+    # No extended thinking: a short cited answer from given sources does not need it, and thinking tokens
+    # count against max_tokens (with them on, an answer was once cut off mid-sentence).
+    text, usage = openrouter.chat(messages, model, temperature=0, max_tokens=600, reasoning={"enabled": False})
     text = text.strip()
+    if usage.get("finish_reason") == "length":
+        log.warning("answer cut off at max_tokens")
+        text += " [answer truncated]"
 
     cited, invalid, uncited = parse_citations(text, len(sources))
     status = "idk_llm" if text.startswith(IDK) else "answered"
