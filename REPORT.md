@@ -162,9 +162,9 @@ but must be measured on these questions first.
 - **Questions written by the developers**, not collected from residents. They cover the policies well but are
   probably easier than real questions.
 - **Test set review.** Evidence phrases are machine-checked against the corpus (`validate()` in
-  `evals/retrieval_eval.py`), reference answers were written from the source passages, and failures were read
-  by hand (one wrong reference, a12, was found and fixed). The final sign-off (`"reviewed": true`) was a bulk
-  approval by the project owner, not a second question-by-question check; each row records this in `"review"`.
+  `evals/retrieval_eval.py`), reference answers were written from the source passages, failures were read by hand
+  (one wrong reference, a12, was found and fixed), and the project owner read and approved all 38 questions and
+  expected answers (`evals/review_sheet.md`; `"review"` field in each row). One reviewer only.
 - **Same model family.** The judge (Claude Sonnet) grades answers from Claude Haiku; a judge may favour its own
   family's style. The human calibration (kappa 0.80) is the check on this, but on 18 answers only.
 - **Small calibration set**, one person, and 6 of the 18 answers synthetic; the faithfulness judge was checked
