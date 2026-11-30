@@ -164,7 +164,7 @@ but must be measured on these questions first.
 - **Test set review.** Evidence phrases are machine-checked against the corpus (`validate()` in
   `evals/retrieval_eval.py`), reference answers were written from the source passages, failures were read by hand
   (one wrong reference, a12, was found and fixed), and the project owner read and approved all 38 questions and
-  expected answers (`evals/review_sheet.md`; `"review"` field in each row). One reviewer only.
+  expected answers (`"review"` field in each row). One reviewer only.
 - **Same model family.** The judge (Claude Sonnet) grades answers from Claude Haiku; a judge may favour its own
   family's style. The human calibration (kappa 0.80) is the check on this, but on 18 answers only.
 - **Small calibration set**, one person, and 6 of the 18 answers synthetic; the faithfulness judge was checked
