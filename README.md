@@ -285,12 +285,13 @@ documents that must not be cited (`forbidden_docs`, e.g. the staff gift rules fo
 **Scoring** (`evals/answer_eval.py`):
 1. *Deterministic checks*, plain code: right document cited, no forbidden document, key facts present,
    no wrong facts, every sentence cited, "I don't know" exactly when expected.
-2. *LLM judge* (`anthropic/claude-sonnet-5.5`, `prompts/judge_correctness_v1.md`): 2 correct / 1 partly / 0 wrong
-   against the reference answer.
+2. *LLM judge* (`anthropic/claude-sonnet-5.5`, `prompts/judge_correctness_v2.md`): 2 correct / 1 partly / 0 wrong
+   against the reference answer, judged on what the question asks.
 3. *Faithfulness* (`prompts/judge_faithfulness_v1.md`): each cited sentence against the sources the answer
    model saw; catches claims that are wrong but not covered by the reference.
-4. *Calibration* (`evals/calibrate.py`): a person scores 12 answers in `evals/human_labels.jsonl` without seeing
-   the judge's scores; the judge must agree on >= 80% with Cohen's kappa >= 0.6.
+4. *Calibration* (`evals/calibrate.py`): a person scored 18 answers in `evals/human_labels.jsonl` (12 real,
+   6 deliberately flawed) without seeing the judge's scores; the judge re-scores the same texts and must agree on
+   >= 80% with Cohen's kappa >= 0.6. Result: 89% agreement, kappa 0.80, all 6 flawed answers caught.
 
 **Thresholds** (`evals/thresholds.json`, set before the first run): deterministic pass >= 0.8, unanswerable ->
 "I don't know" >= 0.8, false "I don't know" <= 0.1, known wrong facts = 0, judge correct >= 0.8,
@@ -305,7 +306,7 @@ faithfulness >= 0.9. `--check` exits 1 when one is broken.
 
 Pull requests never receive the key; without the secret the live job falls back to the offline eval.
 
-Current results (prompt v3): deterministic 0.97, judge correct 0.95 (0 wrong), faithfulness 0.96,
+Current results (prompt v3, judge v2): deterministic 0.95, calibrated judge correct 0.97 (0 wrong), faithfulness 0.95,
 10/10 unanswerable -> "I don't know", 0 false "I don't know". Details and error analysis in [REPORT.md](REPORT.md).
 
 ## Files

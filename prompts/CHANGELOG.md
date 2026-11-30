@@ -44,3 +44,44 @@ Found by running v1 on six test questions (gift trap, assistance dog, mileage, T
 
 First version: answer only from the numbered sources, cite every factual sentence with `[n]`,
 reply exactly "I don't know." when the sources lack the answer, short answers, keep numbers as written.
+
+---
+
+# Judge prompts
+
+Judge model for all versions: `anthropic/claude-sonnet-5.5`, temperature 0, reasoning effort low.
+Calibration: `python evals/calibrate.py` (`evals/results/calibration.md`).
+
+## judge_correctness_v2 (current)
+
+Found by calibration against a person's scores on 12 real answers:
+
+| v1 behaviour | Example | Change in v2 |
+|---|---|---|
+| Took a point off for reference details the question did not ask for | a25 "What *rate* is paid for mileage?": the answer gave "current HMRC rates" (the rate) but not parking; person 2, judge 1 | "Judge against what the question asks": a missing detail lowers the score only if the question asks for it. |
+
+The first calibration also showed a flaw in the calibration set itself: the person scored all 12 real
+answers 2, so Cohen's kappa was 0 whatever the judge did (with one score only, chance explains all agreement).
+6 deliberately flawed synthetic answers were added (old-version number, staff rules for a councillor,
+wrong "I don't know", missing key fact, vague time limit, invented fine).
+
+| | v1, 12 real answers | v2, 12 real + 6 synthetic |
+|---|---|---|
+| exact agreement | 83% | **89%** |
+| Cohen's kappa | 0.00 (not meaningful: one score only) | **0.80** |
+| flawed answers scored as the person did | n/a | 6 / 6 |
+
+Remaining disagreements (a13, a28): the judge is slightly stricter than the person (a hedged yes/no,
+an answer with the main point but not every point of the reference). Not tuned further on the same 18
+answers, to avoid fitting the judge to its calibration set.
+
+## judge_correctness_v1
+
+2 correct / 1 partly correct / 0 wrong against the reference; "I don't know" scored 2 when the reference
+is "I don't know"; JSON output.
+
+## judge_faithfulness_v1 (current)
+
+Per cited sentence: "supported" / "not_supported" by the sources it cites (paraphrase allowed; numbers,
+conditions and audience must match). Not calibrated separately: its verdicts were read by hand in the error
+analysis (REPORT.md E1, a25 "Clerk and staff").

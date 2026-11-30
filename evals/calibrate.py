@@ -8,7 +8,11 @@ Usage:
 The judge grades the exact answer text the person graded (12 API calls, ~$0.05), so the comparison stays
 valid after new eval runs have produced different answers.
 
-Scores mean the same as in prompts/judge_correctness_v1.md: 2 correct, 1 partly correct, 0 wrong.
+Scores mean the same as in the judge prompt (answer_eval.CORRECTNESS_PROMPT): 2 correct, 1 partly correct, 0 wrong.
+Lines with "synthetic": true are deliberately flawed answers (old version, wrong audience, made-up
+fact, missing key fact), added so the set has wrong and partial answers: without them kappa can't
+show whether the judge recognises bad answers. "question_id" links such a line to its test question.
+
 The judge counts as calibrated when it gives the same score as the person on at least 80% of answers
 and Cohen's kappa is at least 0.6 ("substantial agreement").
 """
@@ -67,24 +71,33 @@ def compare() -> int:
     qs = {q["id"]: q for q in map(json.loads, TESTSET.open())}
     verdicts = {}
     for l in labels:
-        q = dict(qs[l["id"]], expected_answer=l["expected_answer"])
+        q = dict(qs[l.get("question_id", l["id"])], expected_answer=l["expected_answer"])
         verdicts[l["id"]] = answer_eval.judge_correctness(q, l["answer"])
         print(f"  judged {l['id']}: {verdicts[l['id']]['score']}")
     pairs = [(l["human_score"], verdicts[l["id"]]["score"], dict(l, judge_reason=verdicts[l["id"]]["reason"])) for l in labels]
     h, j = [p[0] for p in pairs], [p[1] for p in pairs]
     agree = sum(x == y for x, y in zip(h, j)) / len(h)
     k = kappa(h, j)
-    ok = agree >= MIN_AGREEMENT and k >= MIN_KAPPA
-    L = ["# Judge calibration", "", f"{len(h)} answers scored by a person and by the judge (`prompts/judge_correctness_v1.md`).", "",
+    # Kappa needs variation: if the person used one score only, chance agreement explains everything
+    # and kappa is 0 whatever the judge does (the "kappa paradox"). Then the set needs bad answers.
+    degenerate = len(set(h)) < 2
+    ok = agree >= MIN_AGREEMENT and k >= MIN_KAPPA and not degenerate
+    verdict = ("kappa not meaningful: the person used only one score; add wrong or partial answers" if degenerate
+               else "calibrated" if ok else "NOT calibrated: fix the judge prompt and re-run")
+    n_syn = sum(bool(l.get("synthetic")) for l in labels)
+    L = ["# Judge calibration", "",
+         f"{len(h)} answers scored by a person and by the judge (`prompts/{answer_eval.CORRECTNESS_PROMPT}.md`, "
+         f"`{answer_eval.JUDGE_MODEL}`); {n_syn} of them are deliberately flawed synthetic answers.", "",
          f"- Exact agreement: **{agree:.0%}** (target >= {MIN_AGREEMENT:.0%})",
          f"- Within one point: {sum(abs(x - y) <= 1 for x, y in zip(h, j)) / len(h):.0%}",
          f"- Cohen's kappa: **{k:.2f}** (target >= {MIN_KAPPA})",
-         f"- Verdict: **{'calibrated' if ok else 'NOT calibrated: fix the judge prompt and re-run'}**", "",
+         f"- Verdict: **{verdict}**", "",
          "Confusion matrix (rows = person, columns = judge):", "", "| person \\ judge | 0 | 1 | 2 |", "|---|---|---|---|"]
     for x in (0, 1, 2):
         L.append(f"| {x} | " + " | ".join(str(sum(1 for a, b in zip(h, j) if a == x and b == y)) for y in (0, 1, 2)) + " |")
-    L += ["", "| id | person | judge | person's note | judge's reason |", "|---|---|---|---|---|"]
-    L += [f"| {l['id']} | {a} | {b} | {l.get('human_note', '')} | {l['judge_reason']} |" for a, b, l in pairs]
+    L += ["", "| id | synthetic | person | judge | person's note | judge's reason |", "|---|---|---|---|---|---|"]
+    L += [f"| {l['id']} | {'yes' if l.get('synthetic') else ''} | {a} | {b} | {l.get('human_note', '')} | {l['judge_reason']} |"
+          for a, b, l in pairs]
     dis = [(a, b, l) for a, b, l in pairs if a != b]
     if dis:
         L += ["", "## Disagreements", ""]
