@@ -6,8 +6,8 @@ financial regulations, standing orders, FOI responses and the council's web page
 Answers must cite the document and section they come from, and say "I don't know"
 when the documents do not cover the question.
 
-Status: **step 1 (corpus, ingestion, chunking) and step 2 (index, hybrid search, retrieval eval) done.**
-RAG answers and answer evals are next.
+Status: **steps 1-3 done**: corpus and chunking, hybrid search with a retrieval eval, answers with citations.
+Answer evals and CI (step 4) are next.
 
 ```
 documents (PDF / HTML) -> cleaning -> chunks + metadata -> vector DB (hybrid + rerank) -> answer with sources -> evals in CI
@@ -215,6 +215,52 @@ What this shows:
 Limits: 28 questions is a small test set (one question = 0.036 recall), the questions were written by us,
 not by real residents, and `reviewed` must be set by a person before the numbers count.
 
+## Answers with citations (step 3)
+
+```bash
+python rag.py "What should a councillor do if offered a gift?"
+python rag.py "..." --show-context        # also list the chunks the LLM saw, * = cited
+python rag.py "..." --prompt answer_v1    # an older prompt version
+python rag.py "..." --json                # the full Answer object
+```
+
+```
+question -> hybrid + rerank (top 10) -> gate: top score < 0.25? -> "I don't know" (no LLM call)
+                                          |
+                                          v
+                     context: best-first chunks, <= 6 chunks and <= 2500 tokens
+                                          |
+                                          v
+                     LLM (claude-haiku-5.5, temperature 0, prompts/answer_v2.md)
+                                          |
+                                          v
+                     answer with [n] after every sentence -> citation check -> sources list
+```
+
+**Citations.** Each chunk goes into the prompt as a numbered source with its document, section, page and date:
+`[1] Code of Conduct > General Conduct > 10.Gifts and hospitality (page 9, dated 2026-05)`. The prompt requires a
+`[n]` at the end of every sentence. `parse_citations()` then checks the answer: it lists the cited sources,
+numbers that do not exist, and factual sentences with no citation. Under the answer, the cited sources are
+printed as `title, section, page (date)` with the document URL.
+
+**Token budget.** At most 6 chunks and 2,500 tokens of source text (counted with tiktoken, headers included),
+filled best-first; a chunk that does not fit is skipped, so a smaller one further down can still go in.
+A typical answer uses 1,600–2,100 context tokens, about 2,500 input tokens in total: about $0.0005 per answer,
+plus $0.002 for the rerank.
+
+**"I don't know", two layers.**
+1. *Retrieval gate.* If the best rerank score is below 0.25, the answer is "I don't know" without an LLM call.
+   The threshold comes from a check of top scores. For the 28 answerable test questions they were
+   0.35–0.91 (median 0.79); for 10 questions the documents do not cover (Tesco opening hours, passports,
+   M4 speed limit...) they were 0.05–0.45 (median 0.10). 0.25 stops 9 of the 10 and lets all answerable ones through.
+2. *Prompt.* The question that passed the gate, "What is the salary of the Town Clerk?" (0.45, because a chunk
+   about the Clerk's salary increments is close), is caught by the LLM: "I don't know. The sources do not state
+   the Town Clerk's salary, but they say the Town Clerk may recommend salary increments for Council approval [1]."
+
+**Prompt versions.** `prompts/answer_v1.md`, `prompts/answer_v2.md` (default), with the reasons for every change in
+[`prompts/CHANGELOG.md`](prompts/CHANGELOG.md). v2 fixed a false "I don't know" (mileage "at current HMRC rates"
+is an answer) and uncited first sentences.
+
 ## Files
 
 | Path | What |
@@ -233,3 +279,5 @@ not by real residents, and `reviewed` must be set by a person before the numbers
 | `data/index/cache/` | embedding cache, committed so nobody re-embeds the corpus |
 | `evals/retrieval.jsonl` | retrieval test set |
 | `evals/retrieval_eval.py` | recall@k / MRR over the setups -> `evals/results/` |
+| `rag.py` | answers: search, token-budgeted context, LLM, citation check, "I don't know" |
+| `prompts/` | versioned answer prompts and their `CHANGELOG.md` |
