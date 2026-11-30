@@ -190,4 +190,10 @@ but must be measured on these questions first.
   by reading its verdicts, not by a separate calibration.
 - **The retrieval gate threshold (0.25)** was chosen on 5 of the 10 unanswerable test questions, so its
   measured idk recall is optimistic.
+- **Corpus snapshot and drift.** The document texts are not in the repository (the council's website is "All rights
+  reserved"); `make run` and CI download them. All results here were made from the files recorded in
+  `data/manifest.json` (sha256 per file, downloaded 2026-11-22). A fresh download on 2026-11-30 found all 49 PDFs
+  byte-identical; 25 of 28 HTML pages differed only in the site template (identical chunks), and 3 pages had new
+  content (Current Projects 11 -> 24 chunks, Cemetery page 8 -> 9, Contact Us). Every test question was still valid on
+  the new corpus. `download.py` lists files that differ from the manifest, so drift is visible, not silent.
 - Known ingestion limits: 4 documents without headings, footnote markers glued to words, table headers lost (E1).

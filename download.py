@@ -111,6 +111,15 @@ def main() -> int:
     }
     MANIFEST.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
+    # The texts are not in git, so the committed manifest is the record of what the results were made from.
+    # Report files that differ from it: the website changed, and results may differ a little.
+    changed = [d for d in documents if d["url"] in old and old[d["url"]]["sha256"] != d["sha256"]]
+    if changed:
+        print(f"\nNOTE: {len(changed)} file(s) differ from the previous manifest (sha256); the website has changed:")
+        for d in changed:
+            print(f"  changed  {d['file']}  ({old[d['url']]['bytes']} -> {d['bytes']} bytes)")
+        print("HTML pages often change only in the site template; ingest.py keeps only <main>, so chunks may be identical.")
+
     c = manifest["counts"]
     print(f"\n{c['documents']} documents {c['by_format']}, {c['excluded']} excluded, {c['failed']} failed")
     print(f"manifest: {MANIFEST.relative_to(ROOT)}")
