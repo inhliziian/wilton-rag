@@ -42,6 +42,22 @@ python evals/retrieval_eval.py
 python evals/answer_eval.py [--offline] [--check]
 ```
 
+## Cost per 1000 questions
+
+All models are paid, through OpenRouter. Measured on the 38-question eval runs (`evals/results/answers.md`):
+
+| Part | Model | Per question | **Per 1000 questions** |
+|---|---|---|---|
+| Query embedding | `qwen/qwen3-embedding-8b` | ~$0.00001 | ~$0.01 |
+| Rerank (30 candidates) | `cohere/rerank-v3.5` | ~$0.0016 | ~$1.60 |
+| Answer | `anthropic/claude-haiku-5.5` | ~$0.0004 | ~$0.40 |
+| **Answering in total** | | **~$0.002** | **~$2.00** |
+| Eval only: LLM judge + faithfulness | `anthropic/claude-sonnet-5.5` | ~$0.008 | ~$8.00 |
+
+One-off: embedding the whole corpus (874 + 513 chunks) cost ~$0.001 and is cached in git. Questions stopped by the
+retrieval gate skip the answer model. The reranker is ~80% of the answering cost; without it (hybrid only)
+it would be ~$0.40 per 1000 questions, at a large loss of ranking quality (recall@1 0.82 -> 0.46).
+
 ## Corpus
 
 | | |

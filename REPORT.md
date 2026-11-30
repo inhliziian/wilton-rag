@@ -14,7 +14,7 @@ reranking, cited answers and "I don't know". Numbers below are from `evals/resul
 | Traps | 6/6 old-version traps and 4/4 similar-document traps passed; no superseded or wrong-audience document cited |
 | Faithfulness | **95%** of cited sentences supported by the cited source; 4 answers with an unsupported sentence |
 | Judge calibration | 89% exact agreement with a person on 18 answers, Cohen's kappa **0.80**; all 6 deliberately flawed answers scored as the person did |
-| Cost | ~$0.0025 per answer (rerank $0.002, answer $0.0004); full answer eval with judge ~$0.40 |
+| Cost | **~$2 per 1000 questions** (rerank ~$1.60, answer ~$0.40, embeddings ~$0.01); evaluating 1000 answers with the judge adds ~$8; one full 38-question eval run ~$0.39 |
 
 ## 1. Retrieval
 
@@ -153,7 +153,26 @@ correct because the context holds 6 chunks. With a top-1 or top-3 context, r19 w
 *Lesson:* the context size is a recall safety margin; a relative score cut-off would make the context smaller,
 but must be measured on these questions first.
 
-## 5. Limits
+## 5. Conclusions
+
+1. **Structure-aware chunking is worth it mainly for citations, not recall.** Against fixed-size chunks it gave
+   slightly better ranking (MRR 0.89 vs 0.87), half the tokens per chunk, and a section and page for almost every
+   chunk (98% vs 0%), which is what makes "document + section" citations possible.
+2. **The reranker is the most valuable single component** (recall@1 0.46 -> 0.82), and also ~80% of the cost.
+   Hybrid search alone gives the best candidate list (recall@5 0.89), but not a good first place.
+3. **Metadata filters matter for versioned documents.** Without the `is_current` filter an outdated policy with
+   identical text ranked first; with it, 6/6 old-version traps were answered from the current version.
+4. **"I don't know" works best in two layers:** a retrieval-score gate stops most off-topic questions without an
+   LLM call (7/10), the prompt rule catches near-topic ones (3/10); 0 false refusals on 28 answerable questions.
+5. **Each evaluation layer found something the others missed:** code checks found uncited sentences, the
+   correctness judge found incomplete answers, the faithfulness check found an invented table value (E1), and the
+   human calibration found that the judge was too strict and that the calibration set itself was too easy.
+6. **Reading failures matters more than the averages:** two of the five error analyses were not system errors
+   (a wrong reference answer, E2; hidden thinking tokens cutting answers, E4).
+7. **Next steps:** keep table headers per row during ingestion (E1), a larger test set from real resident
+   questions with a hold-out part, a second human reviewer, and a relative rerank cut-off measured on E5's cases.
+
+## 6. Limits
 
 - **Small test sets.** 28 retrieval and 38 answer questions: one question moves a rate by 2.6-3.6 points.
   v2 vs v3 differences are within this noise.
