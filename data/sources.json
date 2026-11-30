@@ -1,0 +1,388 @@
+{
+  "source": "Wilton Town Council (Wiltshire, UK)",
+  "sources": [
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/Biodiversity-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/08/CCTV-Policy-APPROVED-August-2026-1.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/11/Cemetery-Policy-APPROVED-November-2026.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/05/WTC-Code-of-Conduct-ADOPTED-May-2026.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/37.-Co-option-Policy-revised-Apr-2025.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/22.-Community-Grants-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/04/Community-Highways-Request-Policy-2026.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/11.-Complaints-Policy-2023.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/35.-Council-debit-card-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/07/Data-Protection-Policy-ADOPTED-May-2026-.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/05/WTC-DIgnity-at-Work-Policy-APPROVED-110526.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/09.-Equality-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/31.-Expenses-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/2026FireSafetyPolicy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/17.-Flag-Flying-Policy-Jan-2024.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/08/Financial-Regulations-APPROVED-August-2026-1.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/32.-General-Reserves-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/2026-Health-and-Saftey-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/APPROVED-Highways-Request-Policy-March-2026.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/30-HCID-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/33.-Investment-Strategy-2023.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/APPROVED-Information-Technology-IT-and-Email-Policy-Feb-2026.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/17.-Lone-Worker-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/34.-Mayoral-Allowance-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/25.-Mayor-Making-Procedure.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/2025-02-Meetings-Policy-February-2025.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/36.-Online-Banking-Payment-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/FC-26-ADOPTED-WTC-Pensions-Discretions-Policy-090226.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/10/People-Policy-Staff-Handbook-APPROVED-October-2026.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/07/27.-Pesticide-Policy-2022-06-12.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/10.-Press-and-Media-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/Procurement-Policy-Updated-March-2025.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/16.-Publication-Scheme-Jan-2024.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/04/04.-Risk-Management-Policy-updated-November-2025.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/28.-Safeguarding-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/05/WTC-Scheme-of-Delegation-ADOPTED-110526.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/APPROVED-Signs-and-Banners-Policy-2026.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/APPROVED-Social-Media-Policy-Feb-2026.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/05/WTC-Standing-Orders-ADOPTED-11052026.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/Statement-of-Internal-Control-updated-April-2025-FINAL-APPROVED.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/44.-Trailer-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/29.-Tree-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/25-Volunteer-Policy.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/Asset-Register-2022-2023.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/Annual-Budget-By-Committee.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/2022-2023-All-fees-Online-Copy-Mar-2023.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/WTC.-GMC-specification.-July-2021.pdf",
+      "format": "pdf",
+      "exclude": "personal data: names individual people (councillor)"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/15-Cemetery-Policy-1.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/New-Notice-of-Interment.pdf",
+      "format": "pdf",
+      "exclude": "blank form: no content to index"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/Application-for-Exclusive-Right-of-Burial.pdf",
+      "format": "pdf",
+      "exclude": "blank form: no content to index"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/New-Application-for-Memorials.pdf",
+      "format": "pdf",
+      "exclude": "blank form: no content to index"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/New-Application-for-Assignment-of-Right-of-Burial.pdf",
+      "format": "pdf",
+      "exclude": "blank form: no content to index"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/03/New-Application-for-Assent-of-Executor-or-Administrator.pdf",
+      "format": "pdf",
+      "exclude": "blank form: no content to index"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/09/WTC-EIR-Response-Report-Castle-Meadow-Wildflower-Area-FINAL-REDACTED.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/09/WTC-FOI-Response-Accessibility-Final-REDACTED.pdf",
+      "format": "pdf"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/wp-content/uploads/2026/09/WTC-FOI-Response-Car-Park-Governance-FINAL-REDACTED.pdf",
+      "format": "pdf",
+      "exclude": "personal data: names individual people (councillors)"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/",
+      "format": "html",
+      "exclude": "navigation only: list of links, no content; also names the mayor"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/accessibility-statement/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/category/events/",
+      "format": "html",
+      "exclude": "navigation only: list of links, no content"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/category/news/",
+      "format": "html",
+      "exclude": "navigation only: list of links, no content"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/contact-us/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/heritage-trail/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/local-information/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/local-information/footpath-map/",
+      "format": "html",
+      "exclude": "navigation only: list of links, no content (embedded map)"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/local-information/history-of-wilton/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-facilities/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-facilities/bus-shelters-noticeboards/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-facilities/car-parks/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-facilities/castle-meadow-pavilion/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-facilities/cemetery/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-facilities/council-offices/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-facilities/grants/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-facilities/market-square-toilets/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-facilities/old-st-marys-churchyard/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-facilities/parks-green-spaces/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-facilities/report-an-issue/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-facilities/tennis-courts/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-meetings/annual-town-meeting/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-meetings/archive/",
+      "format": "html",
+      "exclude": "navigation only: list of links, no content"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/our-meetings/full-council/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/policies/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/policies/financial-information/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/policies/floodplan/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/policies/health-and-safety-reports/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/privacy-policy/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/report-it/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/submit-your-event/",
+      "format": "html",
+      "exclude": "navigation only: list of links, no content"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/visit/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/your-council/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/your-council/current-projects/",
+      "format": "html"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/your-council/officers/",
+      "format": "html",
+      "exclude": "personal data: names individual people (staff names and profiles)"
+    },
+    {
+      "url": "https://www.wiltontowncouncil.gov.uk/your-council/town-councillors/",
+      "format": "html",
+      "exclude": "personal data: names individual people (councillor names)"
+    }
+  ]
+}

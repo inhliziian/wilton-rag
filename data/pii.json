@@ -1,0 +1,8 @@
+{
+  "_doc": "Personal data removed by ingest.py (redact_pii). Rules cover patterns; 'names' covers people found by the audit (see README). Organisational contacts (clerk@..., office phone, council postcode) and historical figures are kept on purpose.",
+  "names": [
+    {"name": "[redacted]", "reason": "named member of staff (clerk) - accessibility-statement"},
+    {"name": "[redacted]", "reason": "named external consultant signing a document - Health and Safety Policy"},
+    {"name": "[redacted]", "reason": "sole trader's personal name in a business listing - visit"}
+  ]
+}

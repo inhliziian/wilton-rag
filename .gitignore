@@ -1,0 +1,8 @@
+# raw corpus is downloaded by download.py (see data/sources.json, data/manifest.json)
+data/raw/
+
+.env
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
