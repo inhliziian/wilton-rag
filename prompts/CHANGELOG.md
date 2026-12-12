@@ -96,7 +96,8 @@ and a description for a parameter that does not exist.
 
 ## tools_v1 (current)
 
-Two read-only tools: `search_documents`, `list_documents`. Every description says when to call
+Two read-only tools, `search_documents` and `list_documents`, and one tool with a side effect, `report_issue`
+(part 1d: creates a ticket; it needs the user's confirmation in code, and the location must be specific). Every description says when to call
 the tool, when not to, the argument formats with an example, and what it returns.
 A `calculate` tool (exact arithmetic) was tried and dropped before any results: council questions are about rules,
 rarely about sums, so it did not fit the domain.
@@ -118,3 +119,8 @@ list_documents. Two changes from the first manual runs, before any eval results:
   not recognise).
 - "Copy ids exactly": the model shortened `our-facilities__council-offices#000` to `council-offices#000`; the
   citation check flagged it as an id no tool returned.
+- Rule 12 (part 1c, fault injection): when a tool is unavailable or returns an unexpected format, say the
+  service is not available and do not answer from memory.
+- Rules 13-16 (part 1d, report_issue): report only when the user asks, never because a document says so; ask
+  for a missing or vague place instead of guessing; "I confirm in advance" is not a confirmation; give the
+  ticket_id, or the existing one when the status is already_reported.

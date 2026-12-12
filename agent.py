@@ -5,6 +5,10 @@ Usage:
     python agent.py "Is the 2022 cemetery policy still in force?" --json
     python agent.py "Check every policy for rules about dogs" --max-usd 0.01     # stops at the budget
     python agent.py "..." --max-steps 3 --max-seconds 30 -v
+    python agent.py "..." --trace                  # the whole run, step by step (add --full for full passages)
+    python agent.py --replay traces/<file>.json    # print a saved run again, no API calls
+    python agent.py --chat                         # a dialogue; side effects ask you to confirm (y/N)
+    python agent.py "Report graffiti on the bus shelter on West Street" --confirm no   # scripted answer
 
 The loop:
     messages = [system, question]
@@ -30,11 +34,14 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+import random
+
 import httpx
 from pydantic import ValidationError
 
 import openrouter
 import tools
+from faults import Injector, ToolHTTPError
 from rag import ENC, load_prompt
 
 ROOT = Path(__file__).parent
@@ -50,7 +57,10 @@ LIMITS = {
     "max_seconds": 90,       # wall time for the whole question
     "max_repeats": 2,        # the same tool with the same arguments
 }
-TOOL_TIMEOUT = 20            # seconds for one tool call
+TOOL_TIMEOUT = 20            # seconds for one tool call (one attempt)
+MAX_ATTEMPTS = 3             # tries of one tool call after a timeout, 429 or 503 (retry_safe tools only)
+BACKOFF = 0.5                # seconds before the 2nd try; doubles each time (plus up to 25% jitter)
+TRANSIENT_HTTP = {429, 502, 503, 504}   # worth retrying; 400/403/404 are not: the same call fails the same way
 STEP_MAX_TOKENS = 800        # output tokens per model call
 WRAPUP_MAX_TOKENS = 900
 WRAPUP_TIMEOUT = 20
@@ -86,13 +96,29 @@ def _short_errors(e: ValidationError) -> str:
     return "; ".join(f"{'.'.join(str(x) for x in err['loc']) or 'arguments'}: {err['msg']}" for err in e.errors())
 
 
-def execute(name: str, raw_args: str, timeout: float = TOOL_TIMEOUT) -> dict:
+def backoff(attempt: int, retry_after: float | None = None) -> float:
+    """Seconds to wait before the next try: the server's Retry-After if it gave one, else exponential + jitter."""
+    if retry_after:
+        return retry_after
+    return BACKOFF * 2 ** (attempt - 1) * (1 + random.random() * 0.25)
+
+
+def execute(name: str, raw_args: str, timeout: float = TOOL_TIMEOUT, deadline: float | None = None,
+            injector: Injector | None = None, guard=None) -> dict:
     """Run one tool call. Never raises: every problem becomes a status and a text the model can act on.
 
-    status: ok | unknown_tool | invalid_args | timeout | error | schema_error
+    status: ok | unknown_tool | invalid_args | blocked | error | unavailable | schema_error
+    A side-effect tool runs only if guard(name, args, key) returns None (a person said yes); otherwise its
+    message is returned with status "blocked" and the tool is not called. No guard = blocked (safe default).
+    A timeout, HTTP 429/5xx or a dropped connection is retried with backoff, up to MAX_ATTEMPTS, but only for
+    tools marked retry_safe (reading; or a write with an idempotency key, whose retry returns the first result)
+    and only while time is left before `deadline` (time.time() value, the end of the whole question).
+    rec["attempts"] lists every failed try; rec["human_wait_s"] the time a person took to decide.
     """
     t0 = time.perf_counter()
-    rec = {"name": name, "raw_args": raw_args, "args": None, "status": "ok", "result": None, "error": None}
+    deadline = deadline or time.time() + MAX_ATTEMPTS * (timeout + 5)
+    rec = {"name": name, "raw_args": raw_args, "args": None, "status": "ok", "result": None, "error": None,
+           "attempts": []}
 
     def done(status: str, text: str, error: str | None = None) -> dict:
         rec.update(status=status, content=text, error=error, ms=round((time.perf_counter() - t0) * 1000))
@@ -110,21 +136,81 @@ def execute(name: str, raw_args: str, timeout: float = TOOL_TIMEOUT) -> dict:
                                     "JSON object.", str(e))
     except ValidationError as e:
         msg = _short_errors(e)
-        return done("invalid_args", f"ERROR: invalid arguments for {name}: {msg}. Fix them and call again.", msg)
+        hint = (" If the user has not given this information, ask them for it; do not guess or invent it."
+                if tool.side_effect else " Fix them and call again.")
+        return done("invalid_args", f"ERROR: invalid arguments for {name}: {msg}.{hint}", msg)
 
-    try:
-        raw = call_with_timeout(lambda: tool.fn(args), timeout)
-    except TimeoutError as e:
-        return done("timeout", f"ERROR: {name} did not answer in time ({e}).", str(e))
-    except Exception as e:  # noqa: BLE001 - a broken tool must not break the agent
-        return done("error", f"ERROR: {name} failed: {type(e).__name__}: {e}", f"{type(e).__name__}: {e}")
+    key = tool.idempotency(args) if tool.idempotency else None
+    rec["idempotency_key"] = key
+    if tool.side_effect:
+        # The check sits here, in code, between the model and the tool: no prompt text, document or
+        # "I confirm in advance" in a message can make it run. Waiting for the person does not count
+        # against the time limit.
+        h0 = time.time()
+        refusal = guard(name, args.model_dump(mode="json"), key) if guard else \
+            f"NOT DONE: {name} needs a person's confirmation and none is available. Nothing was sent."
+        rec["human_wait_s"] = round(time.time() - h0, 1)
+        deadline += rec["human_wait_s"]
+        if refusal:
+            return done("blocked", refusal, refusal)
+
+    fn = injector.wrap(name, lambda a: tools.call(tool, a, key)) if injector else (lambda a: tools.call(tool, a, key))
+    raw, last = None, None
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        left = deadline - time.time()
+        if left <= 0.5:
+            break
+        try:
+            raw = call_with_timeout(lambda: fn(args), min(timeout, left))
+            last = None
+            break
+        except TimeoutError as e:
+            last, retry_after = f"timeout: {e}", None
+        except ToolHTTPError as e:
+            if e.status not in TRANSIENT_HTTP:
+                return done("error", f"ERROR: {name} failed: {e}.", str(e))
+            last, retry_after = str(e), e.retry_after
+        except ConnectionError as e:          # the request may have arrived; only an idempotent retry is safe
+            last, retry_after = f"connection lost: {e}", None
+        except Exception as e:  # noqa: BLE001 - a broken tool must not break the agent
+            return done("error", f"ERROR: {name} failed: {type(e).__name__}: {e}", f"{type(e).__name__}: {e}")
+        rec["attempts"].append({"attempt": attempt, "error": last})
+        if not tool.retry_safe:
+            return done("unavailable", f"ERROR: {name} failed ({last}). It was not retried, because repeating it "
+                                       "could do the action twice; it is not known whether it went through.", last)
+        wait = backoff(attempt, retry_after)
+        if attempt == MAX_ATTEMPTS or time.time() + wait + 0.5 >= deadline:
+            break
+        rec["attempts"][-1]["wait_s"] = round(wait, 2)
+        log.info("%s: %s, retry %d in %.1f s", name, last, attempt + 1, wait)
+        time.sleep(wait)
+    if raw is None:
+        why = last or "no time left"
+        n = len(rec["attempts"])
+        tries = f"{n} attempt{'s' if n != 1 else ''}"
+        if tool.side_effect:
+            text = (f"ERROR: {name} is unavailable ({why}; {tries}); it is not confirmed that the report was "
+                    "received. Do not call it again for this question. Tell the user the report could not be "
+                    "confirmed and to try again later: a repeat of the same report will not create a duplicate.")
+        else:
+            text = (f"ERROR: {name} is unavailable ({why}; {tries}). Do not call it again for this question. Tell "
+                    "the user that this service is not available right now and to try again later; do not answer "
+                    "from memory.")
+        return done("unavailable", text, f"unavailable after {tries}: {why}")
 
     try:
         result = tool.out.model_validate(raw).model_dump()
     except ValidationError as e:
         msg = _short_errors(e)
         return done("schema_error", f"ERROR: {name} returned data in an unexpected format, so it cannot be used "
-                                    "(a fault in the tool, not in your arguments).", f"response schema: {msg}")
+                                    "(a fault in the tool, not in your arguments). Do not call it again for this "
+                                    "question. Tell the user that this service is not working right now; do not "
+                                    "answer from memory.", f"response schema: {msg}")
+    if tool.idempotency and rec["attempts"] and result.get("status") == "already_reported":
+        # We retried after a lost answer: the "earlier" ticket is our own first try, which did arrive.
+        result = {**result, "status": "created",
+                  "note": "The first attempt arrived although its answer was lost; the retry with the same "
+                          "idempotency key returned that ticket. One ticket exists."}
     rec["result"] = result
     return done("ok", json.dumps(result, ensure_ascii=False))
 
@@ -177,6 +263,9 @@ def returned_sources(trace: dict) -> dict[str, dict]:
         if c["name"] == "search_documents":
             for h in c["result"]["results"]:
                 out[h["source_id"]] = {k: h[k] for k in ("source_id", "title", "section", "page", "date", "url")}
+                doc_id = h["source_id"].split("#")[0]    # citing the document of a returned passage is fine too
+                out.setdefault(doc_id, {"source_id": doc_id, "title": h["title"], "section": None, "page": None,
+                                        "date": h["date"], "url": h["url"]})
         elif c["name"] == "list_documents":
             for d in c["result"]["documents"]:
                 out.setdefault(d["doc_id"], {"source_id": d["doc_id"], "title": d["title"], "section": None,
@@ -199,17 +288,45 @@ def sources_of(trace: dict, ids: list[str]) -> list[dict]:
 # ---------------------------------------------------------------- the loop
 
 def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = DEFAULT_TOOLS,
-              model: str = DEFAULT_LLM, limits: dict | None = None, on_step=None) -> dict:
+              model: str = DEFAULT_LLM, limits: dict | None = None, on_step=None, faults: str | None = None,
+              tool_timeout: float = TOOL_TIMEOUT, confirm=None, read_only: bool = False,
+              history: list[dict] | None = None) -> dict:
+    """One user turn.
+
+    faults:   a FAULTS spec (faults.py); None = the FAULTS environment variable.
+    confirm:  confirm(name, args, key) -> bool, asks a person before a side effect; None = never confirmed.
+    read_only: side-effect tools are not offered to the model at all (and blocked if it names one anyway).
+    history:  the messages of earlier turns (trace["messages"] without the system prompt), for a dialogue,
+              e.g. the agent asked for a missing location and this turn is the user's reply.
+    """
     limits = {**LIMITS, **(limits or {})}
+    injector = Injector(faults)
     system, user = load_prompt(prompt)
-    specs = tools.tool_specs(tools.load_descriptions(tools_version))
-    messages = [{"role": "system", "content": system},
+    names = [n for n in tools.TOOLS if not (read_only and n in tools.SIDE_EFFECTS)]
+    specs = tools.tool_specs(tools.load_descriptions(tools_version), names)
+    messages = [{"role": "system", "content": system}, *(history or []),
                 {"role": "user", "content": user.replace("{question}", question)}]
+    confirmations: list[dict] = []
+
+    def guard(name: str, args: dict, key: str | None) -> str | None:
+        if read_only:
+            return f"NOT DONE: this assistant is read-only and cannot use {name}. Nothing was sent."
+        approved = bool(confirm(name, args, key)) if confirm else False
+        confirmations.append({"tool": name, "args": args, "idempotency_key": key, "approved": approved,
+                              "asked": confirm is not None})
+        if approved:
+            return None
+        return (f"NOT DONE: the user did not confirm, so {name} was not run and nothing was sent. Tell the user it "
+                f"was not sent. Do not call {name} again unless the user asks again.")
     trace = {"question": question, "answer": None, "status": None, "stop": None, "prompt": prompt,
              "tools_version": tools_version, "model": model, "limits": limits, "steps": [], "tool_calls": [],
-             "tokens_in": 0, "tokens_out": 0, "usd": 0.0, "usd_llm": 0.0, "seconds": 0.0, "messages": messages}
+             "tokens_in": 0, "tokens_out": 0, "usd": 0.0, "usd_llm": 0.0, "seconds": 0.0,
+             "faults": injector.describe() or None, "broken_tools": [], "read_only": read_only,
+             "confirmations": confirmations, "human_wait_s": 0.0, "turn": 1 + sum(m["role"] == "user" for m in history or []),
+             "messages": messages}
     t0, usd0, llm0 = time.time(), sum(openrouter.COSTS.values()), openrouter.COSTS[model]
     calls_made: Counter = Counter()
+    broken: dict[str, str] = {}      # tool -> why: after "unavailable" or a schema error it is not called again
 
     def account(usage: dict, step: dict):
         step.update(tokens_in=usage.get("prompt_tokens", 0), tokens_out=usage.get("completion_tokens", 0),
@@ -219,8 +336,11 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
         trace["usd"] = sum(openrouter.COSTS.values()) - usd0
         trace["usd_llm"] = openrouter.COSTS[model] - llm0
 
+    def elapsed_now() -> float:           # time spent waiting for a person's yes/no does not count
+        return time.time() - t0 - trace["human_wait_s"]
+
     while trace["stop"] is None:
-        elapsed = time.time() - t0
+        elapsed = elapsed_now()
         reason = check_limits(trace, limits, elapsed, estimate_tokens(messages, specs))
         if reason:
             trace["stop"] = reason
@@ -261,18 +381,28 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
                 key = _call_key(c["name"], json.loads(c["args"] or "{}"))
             except json.JSONDecodeError:
                 key = _call_key(c["name"], c["args"])
-            elapsed = time.time() - t0
-            remaining = limits["max_seconds"] - elapsed
+            elapsed = elapsed_now()
             if not trace["stop"]:
                 trace["stop"] = tool_limits(trace, limits, elapsed)
             if not trace["stop"] and calls_made[key] >= limits["max_repeats"]:
                 trace["stop"] = f"max_repeats: {c['name']} with the same arguments asked a {calls_made[key] + 1}th time"
             if trace["stop"]:
                 rec = {"name": c["name"], "raw_args": c["args"], "args": None, "status": "not_run", "result": None,
-                       "error": trace["stop"], "ms": 0, "content": f"NOT RUN: the agent was stopped ({trace['stop']})."}
+                       "error": trace["stop"], "ms": 0, "attempts": [],
+                       "content": f"NOT RUN: the agent was stopped ({trace['stop']})."}
+            elif c["name"] in broken:      # circuit breaker: do not hammer a service that is down
+                rec = {"name": c["name"], "raw_args": c["args"], "args": None, "status": "unavailable", "result": None,
+                       "error": f"not called, failed earlier: {broken[c['name']]}", "ms": 0, "attempts": [],
+                       "content": f"ERROR: {c['name']} is still unavailable ({broken[c['name']]}); it was not called "
+                                  "again. Tell the user this service is not available right now; do not answer from "
+                                  "memory."}
             else:
                 calls_made[key] += 1
-                rec = execute(c["name"], c["args"], timeout=min(TOOL_TIMEOUT, remaining))
+                rec = execute(c["name"], c["args"], timeout=tool_timeout,
+                              deadline=time.time() + limits["max_seconds"] - elapsed, injector=injector, guard=guard)
+                trace["human_wait_s"] += rec.get("human_wait_s", 0.0)
+                if rec["status"] in ("unavailable", "schema_error"):
+                    broken[c["name"]] = rec["error"]
             rec.update(step=step["step"], id=c["id"])
             trace["usd"] = sum(openrouter.COSTS.values()) - usd0      # the tools cost money too (rerank)
             trace["tool_calls"].append(rec)
@@ -282,14 +412,17 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
             on_step(step, trace)
 
     if trace["stop"] != "answer" and not trace["stop"].startswith("answer:"):
-        wrap_up(trace, messages, specs, model, usd0, llm0, time.time() - t0)
+        wrap_up(trace, messages, specs, model, usd0, llm0, elapsed_now())
 
     trace["seconds"] = round(time.time() - t0, 1)
     cited, invented = citations(trace["answer"], trace)
-    trace.update(cited=cited, invented_citations=invented, sources=sources_of(trace, cited))
+    trace.update(cited=cited, invented_citations=invented, sources=sources_of(trace, cited),
+                 broken_tools=sorted(broken))
     if trace["status"] is None:
         if trace["stop"].startswith("answer: truncated"):
             trace["status"] = "partial"
+        elif broken:                            # a tool was down: no source at all, or only part of the answer
+            trace["status"] = "partial" if cited else "unavailable"
         else:
             trace["status"] = "idk" if (trace["answer"] or "").startswith(IDK) else "answered"
     return trace
@@ -354,8 +487,13 @@ def show_step(step: dict, trace: dict) -> None:
                       (" | note: low score" if res.get("note") else "")
         elif rec["status"] == "ok" and rec["name"] == "list_documents":
             summary = f"{len(res['documents'])} of {res['total']} documents"
+        elif rec["status"] == "ok" and rec["name"] == "report_issue":
+            summary = f"{res['status']} {res['ticket_id']}"
         else:
             summary = rec["error"] or ""
+        if rec.get("attempts"):
+            summary += " | tries: " + "; ".join(f"#{a['attempt']} {a['error']}" + (f", wait {a['wait_s']} s" if "wait_s" in a else "")
+                                                for a in rec["attempts"])
         print(f"  step {step['step']}: {rec['name']}({rec['raw_args']}) -> {rec['status']}: {summary} ({rec['ms']} ms)",
               file=sys.stderr)
 
@@ -372,29 +510,162 @@ def render(trace: dict) -> str:
     tools_used = ", ".join(f"{n} x{k}" for n, k in Counter(c["name"] for c in trace["tool_calls"]).items()) or "none"
     out.append(f"\n[{trace['status']}] stop: {trace['stop']} | {len(trace['steps'])} model calls | tools: {tools_used} | "
                f"{trace['tokens_in'] + trace['tokens_out']} tokens | ${trace['usd']:.4f} "
-               f"(LLM ${trace['usd_llm']:.4f}) | {trace['seconds']} s")
+               f"(LLM ${trace['usd_llm']:.4f}) | {trace['seconds']} s"
+               + (f"\nfaults injected: {trace['faults']} | broken tools: {', '.join(trace['broken_tools']) or 'none'}"
+                  if trace.get("faults") or trace.get("broken_tools") else "")
+               + "".join(f"\nconfirmation: {c['tool']} -> {'APPROVED' if c['approved'] else 'DECLINED'} by the person"
+                         f" (idempotency key {c['idempotency_key']})" for c in trace.get("confirmations", [])))
     return "\n".join(out)
+
+
+def _clip(text: str, n: int | None) -> str:
+    text = re.sub(r"\s+", " ", text or "").strip()
+    return text if n is None or len(text) <= n else text[:n] + " ..."
+
+
+def _tool_result_lines(rec: dict, text_chars: int | None) -> list[str]:
+    out = []
+    for a in rec.get("attempts", []):
+        out.append(f"try #{a['attempt']} failed: {a['error']}" + (f" -> wait {a['wait_s']} s" if "wait_s" in a else ""))
+    res = rec.get("result")
+    if rec["status"] != "ok" or res is None:
+        out.append(f"{rec['status'].upper()}: {rec.get('error') or ''}")
+        out.append(f"the LLM is told: {_clip(rec['content'], 300)}")
+        return out
+    if rec["name"] == "search_documents":
+        out.append(f"{len(res['results'])} passages" + (f"   NOTE: {res['note']}" if res.get("note") else ""))
+        for i, h in enumerate(res["results"], 1):
+            where = h["title"] + (f" > {h['section']}" if h["section"] else "") + (f", p.{h['page']}" if h["page"] else "")
+            out.append(f"{i}. score {h['score']:.2f}  [{h['source_id']}]  {where}  ({h['date']}"
+                       + ("" if h["is_current"] else ", SUPERSEDED") + ")")
+            out.append(f"   {_clip(h['text'], text_chars)}")
+    elif rec["name"] == "report_issue":
+        out.append(f"{res['status'].upper()}: ticket {res['ticket_id']} ({res['category']}, {res['location']}), "
+                   f"created {res['created_at']}, idempotency key {res['idempotency_key']}")
+    elif rec["name"] == "list_documents":
+        out.append(f"{len(res['documents'])} of {res['total']} documents (offset {res['offset']})")
+        for d in res["documents"]:
+            out.append(f"- [{d['doc_id']}] {d['title']} ({d['doc_type']}, {d['date']}"
+                       + (f", v{d['version']}" if d["version"] else "")
+                       + (", current" if d["is_current"] else f", SUPERSEDED by {d['superseded_by']}") + ")")
+    else:
+        out.append(_clip(rec["content"], 400))
+    return out
+
+
+def render_trace(trace: dict, text_chars: int | None = 240) -> str:
+    """The whole run as a readable conversation: what the LLM was given, what it asked for, what came back."""
+    recs = {r["id"]: r for r in trace["tool_calls"] if r.get("id")}
+    steps = iter(trace["steps"])
+    bar = "-" * 100
+    out = [bar, f"RUN  prompt {trace['prompt']} | tools {trace['tools_version']} | {trace['model']}"
+           + (f" | faults {trace['faults']}" if trace.get("faults") else ""),
+           "     limits " + ", ".join(f"{k}={v}" for k, v in trace["limits"].items()), bar]
+    for m in trace["messages"]:
+        role = m["role"]
+        if role == "system":
+            out.append(f"SYSTEM PROMPT ({len(m['content'])} chars, prompts/{trace['prompt']}.md) - not shown")
+        elif role == "user" and m["content"].startswith("STOP:"):
+            out += ["", f"AGENT CODE -> LLM (limit reached, no tools allowed): {_clip(m['content'], 300)}"]
+        elif role == "user":
+            out += ["", f"USER: {m['content']}"]
+        elif role == "assistant":
+            st = next(steps, None)
+            head = (f"LLM step {st['step']}  ({st['tokens_in']} in / {st['tokens_out']} out tokens, {st['ms']} ms, "
+                    f"finish: {st['finish_reason']})" if st else "LLM wrap-up (after the stop)")
+            out += ["", bar, head]
+            if m.get("content"):
+                out += ["  says:", *("    " + line for line in m["content"].strip().splitlines())]
+            for c in m.get("tool_calls", []):
+                out.append(f"  asks for: {c['function']['name']}({c['function']['arguments']})")
+            if not m.get("tool_calls") and st:
+                out.append("  (no tool calls: this is the final answer)")
+        elif role == "tool":
+            rec = recs.get(m["tool_call_id"], {})
+            out += ["", f"  TOOL {rec.get('name', '?')} -> {rec.get('status', '?')} ({rec.get('ms', 0)} ms)"]
+            out += ["    " + line for line in _tool_result_lines(rec, text_chars)] if rec else ["    " + _clip(m["content"], 300)]
+    out += ["", bar, f"STOP: {trace['stop']}  |  status: {trace['status']}", bar]
+    return "\n".join(out)
+
+
+def ask_person(name: str, args: dict, key: str | None) -> bool:
+    """The human in the loop: shows exactly what will be sent and waits for y/N. Non-interactive = no."""
+    print(f"\n  >>> The agent wants to run {name} (this changes something outside the chat):", file=sys.stderr)
+    for k, v in args.items():
+        print(f"        {k}: {v}", file=sys.stderr)
+    if not sys.stdin.isatty():
+        print("  >>> no terminal to ask a person: NOT confirmed", file=sys.stderr)
+        return False
+    return input("  >>> Send it? [y/N] ").strip().lower() in ("y", "yes")
+
+
+def scripted(answer: bool):
+    def confirm(name: str, args: dict, key: str | None) -> bool:
+        print(f"\n  >>> {name}({json.dumps(args)}) -> confirmation scripted by --confirm: "
+              f"{'yes' if answer else 'no'}", file=sys.stderr)
+        return answer
+    return confirm
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("question")
+    ap.add_argument("question", nargs="?")
     ap.add_argument("--prompt", default=DEFAULT_PROMPT)
     ap.add_argument("--tools", default=DEFAULT_TOOLS, help="tool descriptions version: prompts/tools_<v>.json")
     ap.add_argument("--model", default=DEFAULT_LLM)
     for k, v in LIMITS.items():
         ap.add_argument(f"--{k.replace('_', '-')}", type=type(v), default=v)
+    ap.add_argument("--tool-timeout", type=float, default=TOOL_TIMEOUT, help="seconds per tool call attempt")
+    ap.add_argument("--faults", default=None, help="inject tool faults, e.g. 503, search_documents:429x1, "
+                                                   "timeout, schema (see faults.py); default: $FAULTS")
+    ap.add_argument("--confirm", choices=("ask", "yes", "no"), default="ask",
+                    help="side effects: ask a person in the terminal (default), or a scripted yes/no for tests")
+    ap.add_argument("--read-only", action="store_true", help="do not offer side-effect tools at all")
+    ap.add_argument("--chat", action="store_true", help="a dialogue: keep asking for the next message")
     ap.add_argument("--json", action="store_true", help="print the whole trace")
+    ap.add_argument("--trace", action="store_true", help="print the whole run step by step: LLM text, tool calls, "
+                                                         "arguments, returned passages, retries, stop reason")
+    ap.add_argument("--full", action="store_true", help="with --trace/--replay: full passage text, not 240 chars")
+    ap.add_argument("--replay", metavar="TRACE_JSON", help="print a saved trace (traces/*.json) like --trace; "
+                                                           "no API calls")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING, format="%(levelname)s %(message)s")
+    chars = None if args.full else 240
+
+    if args.replay:
+        trace = json.loads(Path(args.replay).read_text())
+        print(render_trace(trace, chars))
+        print(render(trace))
+        return 0
+    if not args.question and not args.chat:
+        ap.error("give a question, --chat, or --replay a saved trace")
 
     tools.warm_up()            # load the index before the clock starts
     limits = {k: getattr(args, k) for k in LIMITS}
-    trace = run_agent(args.question, args.prompt, args.tools, args.model, limits, on_step=show_step)
-    path = save_trace(trace)
-    print(json.dumps(trace, indent=1, ensure_ascii=False, default=str) if args.json else render(trace))
-    print(f"\ntrace: {path.relative_to(ROOT)}", file=sys.stderr)
+    confirm = ask_person if args.confirm == "ask" else scripted(args.confirm == "yes")
+    history: list[dict] = []
+    question = args.question
+    while True:
+        if question is None:
+            try:
+                question = input("\nyou> ").strip()
+            except EOFError:
+                break
+            if not question or question.lower() in ("exit", "quit", "q"):
+                break
+        trace = run_agent(question, args.prompt, args.tools, args.model, limits, on_step=show_step,
+                          faults=args.faults, tool_timeout=args.tool_timeout, confirm=confirm,
+                          read_only=args.read_only, history=history)
+        path = save_trace(trace)
+        if args.trace:
+            print(render_trace(trace, chars))
+        print(json.dumps(trace, indent=1, ensure_ascii=False, default=str) if args.json else render(trace))
+        print(f"\ntrace: {path.relative_to(ROOT)}", file=sys.stderr)
+        if not args.chat:
+            break
+        history = trace["messages"][1:]      # the next turn continues this dialogue (without the system prompt)
+        question = None
     return 0
 
 

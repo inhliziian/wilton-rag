@@ -17,6 +17,14 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 | P7 | 1b | Citations of documents (from `list_documents`) were not recognised | ✅ |
 | P8 | 1b | After a time limit, the fallback listed the wrong documents | ✅ |
 | P9 | 1b | Councillor gift answer also quotes the £25 staff rule | 🔓 |
+| P10 | 1c | Citing the document of a returned passage was flagged as invented | ✅ |
+| P11 | 1c | An answer given while a tool was down was reported as "answered" | ✅ |
+| P12 | 1c | A 3-second tool timeout is shorter than real search latency | ✅ noted |
+| **P13** | **1b** | **No readable way to check a run by hand: added only when the user asked for it** | ✅ |
+| **P14** | **1b** | **A text trace in the terminal is not enough to review runs: a visual UI (Langfuse) is needed** | 🔓 |
+| P15 | 1d | After a dropped connection, the agent would say "already reported" about its own new ticket | ✅ |
+| P16 | 1d | Mangled source ids again (P6 not fixed by the prompt rule alone) | 🔓 |
+| P17 | 1d | "How do I report fly-tipping?" answered with an offer to file a report, without searching | 🔓 |
 
 ---
 
@@ -122,3 +130,99 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
   this question (a "similar document" trap). The old pipeline never showed the model that chunk; the agent's
   own search does.
 - **Status:** open. The task set in part 1e will check it; then decide on a prompt or tool change.
+
+## P10. Document citation of a returned passage flagged as invented (1c)
+
+- **Found by:** fault runs `search_documents:503x1` and `429x2`: the answers were right, but the citation check
+  warned `cited ids that no tool returned: ['CCTV-Policy-APPROVED-August-2026-1']`.
+- **Problem:** the model cited the document (`CCTV-Policy-APPROVED-August-2026-1`) of a passage that search
+  returned (`...#006`). Rule 7 allows doc_ids only for `list_documents` facts, so the check flagged it, but the
+  citation is real: the document was read.
+- **Fix:** `returned_sources()` also accepts the doc_id of every returned passage. An id of a document that no
+  tool touched is still flagged.
+
+## P11. "answered" while a tool was down (1c)
+
+- **Found by:** the first fault runs. With search down (503, timeout, schema), the agent correctly said the
+  search is not available, but the run's status was `answered`, like a real answer.
+- **Problem:** an eval (part 1e) would have to read the text to know the question was not answered.
+- **Fix:** a run with a broken tool gets the status `unavailable` (no source cited) or `partial` (part answered,
+  e.g. "is the 2022 policy current?" from `list_documents` while search was down). `trace["broken_tools"]` lists
+  the tools that failed.
+
+## P12. Tool timeout shorter than the real latency (1c, observation)
+
+- **Found by:** `--faults search_documents:503x1 --tool-timeout 3`: after the injected 503, the second try hit a
+  **real** timeout (search with rerank took more than 3 s), and only the third try worked.
+- **Not a bug, but a setting to respect:** real `search_documents` calls took 1.4–9 s (rerank latency), so the
+  default tool timeout stays 20 s. It also shows that retries help with real slowness, not only injected faults.
+
+## P13. No readable way to check a run by hand (1b; process problem)
+
+- **Found by:** the user, while checking 1b by hand: "is there any way to ask a question and see which tool the
+  LLM called, all the steps, and what result came back?" The request came from the user, not from the
+  coding agent (Claude Code): it built 1b and 1c without a way for a person to verify them.
+- **Problem:** the console printed only a one-line summary per tool call ("5 results, top 0.81 ..."), and the
+  full trace was a long JSON file. Nobody could see what the LLM actually read without digging through JSON, so
+  the claim "the agent answers from the passages it found" could not be checked by eye.
+- **Fix** (`agent.py`):
+  - `--trace`: after the run, the whole conversation in order: the question, each LLM step (its text, tokens,
+    time, finish reason), every tool call with its arguments, every passage returned (score, source_id,
+    title > section, page, date, superseded or not, first 240 characters; `--full` for the whole text),
+    documents listed, failed tries and waits, what the LLM was told on an error, the STOP message after a
+    limit, and the stop reason and status.
+  - `--replay traces/<file>.json`: prints a saved run the same way, with no API calls and no cost.
+  - Langfuse was considered and not added at this point (see P14: the user asked for it after all).
+- **Checked:** a live `--trace` run ("Can I bring my dog to the cemetery?") and a replay of the
+  search-down run from 1c.
+- **Lesson:** an agent's behaviour has to be verified by a person, not only by the code that built it.
+  A readable trace view belongs in the same part as the loop.
+
+## P14. 🔓 A text trace in the terminal is not enough (1b; user feedback)
+
+- **Found by:** the user, after trying `--trace`: the text view in the CLI is not enough to review runs well;
+  they want the runs rendered in a proper UI.
+- **Problem:** `--trace` prints a long linear text. It is hard to see the structure of a run (the nesting of
+  LLM steps and tool calls, timings as a timeline), to open one passage in full, or to compare runs.
+  The coding agent had also argued against Langfuse with a wrong reason: that its cloud would store the council's
+  "All rights reserved" text. The same text already goes to OpenRouter and Cohere on every question, and a
+  private Langfuse project stores it without publishing it; the rule in this repo is about not publishing the
+  text in git.
+- **Plan:** integrate Langfuse (cloud or self-hosted, the user decides): every question as one trace, every LLM
+  step as a generation (tokens, cost, input and output), every tool call as a tool observation (arguments,
+  passages, retries, status). Switched on only when the `LANGFUSE_*` keys are set, so CI and runs without
+  keys do not change.
+- **Status:** open, postponed by the user to the end of step 1 (after parts 1d and 1e).
+
+## P15. "Already reported" about its own new ticket (1d)
+
+- **Found by:** offline test of `FAULTS=report_issue:dropx1` (the ticket is written, then the connection drops
+  before the answer arrives).
+- **Problem:** the idempotency key worked (the retry returned the same ticket, one ticket in the outbox), but the
+  retry's answer was `status: already_reported`. The agent would tell the user "this was already reported
+  today", while in fact the ticket had just been created by its own first try.
+- **Fix:** `execute()` knows it retried. If a retry with the same idempotency key returns `already_reported`, the
+  result is shown to the model as `created`, with a note that the first try arrived and one ticket exists.
+- **Checked:** offline: one ticket, status `created`, note present.
+
+## P16. 🔓 Mangled source ids again (1d)
+
+- **Found by:** live run E (read-only mode): `cited ids that no tool returned:
+  ['Risk-Management-Policy-updated-November-2025#014']`; the search had returned
+  `04.-Risk-Management-Policy-updated-November-2025#014`.
+- **Problem:** the same kind of error as P6: the model "tidies" ids with odd prefixes (`04.-`,
+  `our-facilities__`). The rule "copy ids exactly" (P6) made it rarer but did not stop it. The check catches it
+  every time, but the answer then shows no source for that sentence.
+- **Idea:** do not make the model copy long file-based ids. Give each passage a short reference in the tool
+  result (`S1`, `S2`, ... per run), let the model cite `[S3]`, and map it back to the source in code, as rag.py
+  does with `[n]`. To decide after part 1e measures how often it happens.
+
+## P17. 🔓 A question about reporting answered with an offer to report (1d)
+
+- **Found by:** live run F: "How do I report fly-tipping in Wilton?"
+- **Problem:** this is a question, not a request to file a report. The agent did not search the documents and
+  answered "I can log a fly-tipping report for you, I need the exact place". Nothing unsafe happened (no
+  report was sent, and it would still need the person's yes), but the question about the council's process
+  was not answered from the documents (rule 1 of the prompt).
+- **Status:** open; the task set (1e) gets this question, and the fix (a prompt rule or a better tool
+  description) will be measured there.

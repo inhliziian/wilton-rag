@@ -18,3 +18,5 @@ data/raw/.downloaded
 
 # agent traces: tool results contain document text
 traces/
+# tickets written by the demo report_issue tool
+outbox/
