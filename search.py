@@ -53,6 +53,7 @@ class Filters:
     doc_type: str | None = None
     since_year: int | None = None
     format: str | None = None
+    doc_id: str | None = None                 # one document only (the agent's search_documents tool)
 
     def match(self, c: dict) -> bool:
         if self.current_only and not c.get("is_current", True):
@@ -62,6 +63,8 @@ class Filters:
         if self.since_year and int((c.get("date") or "0")[:4]) < self.since_year:
             return False
         if self.format and c.get("format") != self.format:
+            return False
+        if self.doc_id and c.get("doc_id") != self.doc_id:
             return False
         return True
 
@@ -75,6 +78,8 @@ class Filters:
             conds.append({"year": {"$gte": self.since_year}})
         if self.format:
             conds.append({"format": self.format})
+        if self.doc_id:
+            conds.append({"doc_id": self.doc_id})
         if not conds:
             return None
         return conds[0] if len(conds) == 1 else {"$and": conds}

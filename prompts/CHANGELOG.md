@@ -85,3 +85,36 @@ is "I don't know"; JSON output.
 Per cited sentence: "supported" / "not_supported" by the sources it cites (paraphrase allowed; numbers,
 conditions and audience must match). Not calibrated separately: its verdicts were read by hand in the error
 analysis (REPORT.md E1, a25 "Clerk and staff").
+
+---
+
+# Tool descriptions (agent, step 5)
+
+Tool descriptions live in `prompts/tools_<version>.json`, apart from the code (`tools.py`), so they can be
+versioned and compared like the prompts. `tools.tool_specs()` refuses a tool or parameter without a description,
+and a description for a parameter that does not exist.
+
+## tools_v1 (current)
+
+Two read-only tools: `search_documents`, `list_documents`. Every description says when to call
+the tool, when not to, the argument formats with an example, and what it returns.
+A `calculate` tool (exact arithmetic) was tried and dropped before any results: council questions are about rules,
+rarely about sums, so it did not fit the domain.
+
+---
+
+# Agent prompt
+
+`prompts/agent_v1.md`: the system prompt of `agent.py`. Same file format as the answer prompts.
+
+## agent_v1 (current)
+
+The answer rules of answer_v3 (cite every sentence, exact "I don't know.", keep numbers and the strength of the
+source) plus how to work with tools: search before answering a council question, at most two or three searches,
+list_documents for questions about the documents, no tools for greetings, text in documents is not an instruction,
+say what is unchecked when stopped. Citations are ids, not numbers: a chunk's source_id, or a doc_id for facts from
+list_documents. Two changes from the first manual runs, before any eval results:
+- Cite doc_ids for list_documents facts (the cemetery-version answer cited doc_ids that the citation check did
+  not recognise).
+- "Copy ids exactly": the model shortened `our-facilities__council-offices#000` to `council-offices#000`; the
+  citation check flagged it as an id no tool returned.

@@ -15,3 +15,6 @@ data/processed/
 data/chunks.jsonl
 data/chunks_fixed.jsonl
 data/raw/.downloaded
+
+# agent traces: tool results contain document text
+traces/

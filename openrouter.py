@@ -45,11 +45,12 @@ def _client() -> httpx.Client:
 _CLIENT: httpx.Client | None = None
 
 
-def _post(path: str, payload: dict, retries: int = 4) -> dict:
+def _post(path: str, payload: dict, retries: int = 4, timeout: float | None = None) -> dict:
+    """timeout: seconds for one HTTP attempt (default: the client's 120 s)."""
     global _CLIENT
     _CLIENT = _CLIENT or _client()
     for attempt in range(retries):
-        r = _CLIENT.post(path, json=payload)
+        r = _CLIENT.post(path, json=payload, **({"timeout": timeout} if timeout else {}))
         if r.status_code in (429, 500, 502, 503, 504) and attempt < retries - 1:
             wait = 2 ** attempt
             log.warning("%s %s -> HTTP %d, retry in %ds", path, payload.get("model"), r.status_code, wait)
@@ -83,12 +84,32 @@ def rerank(query: str, documents: list[str], model: str, top_n: int | None = Non
     return [(r["index"], float(r["relevance_score"])) for r in data["results"]]
 
 
-def chat(messages: list[dict], model: str, **kwargs) -> tuple[str, dict]:
-    """Returns (text, usage); usage["finish_reason"] is "length" when max_tokens cut the reply."""
-    data = _post("/chat/completions", {"model": model, "messages": messages, **kwargs})
+def chat_message(messages: list[dict], model: str, timeout: float | None = None, retries: int = 4,
+                 **kwargs) -> tuple[dict, dict]:
+    """One chat call -> (assistant message, usage). Pass tools=[...] for tool calling.
+
+    The message is ready to append to `messages`: {"role": "assistant", "content": str, "tool_calls": [...]}
+    (tool_calls only when the model asked for tools). usage has prompt_tokens, completion_tokens, cost
+    (USD, as OpenRouter reports it) and finish_reason ("tool_calls", "stop", "length").
+    timeout and retries apply to each HTTP attempt (the agent passes the time it has left).
+    """
+    data = _post("/chat/completions", {"model": model, "messages": messages, **kwargs}, retries, timeout)
     choice = data["choices"][0]
     usage = dict(data.get("usage") or {}, finish_reason=choice.get("finish_reason"))
-    return choice["message"]["content"] or "", usage
+    m = choice["message"]
+    msg = {"role": "assistant", "content": m.get("content") or ""}
+    if m.get("tool_calls"):
+        msg["tool_calls"] = [{"id": c["id"], "type": "function",
+                              "function": {"name": c["function"]["name"],
+                                           "arguments": c["function"].get("arguments") or "{}"}}
+                             for c in m["tool_calls"]]
+    return msg, usage
+
+
+def chat(messages: list[dict], model: str, **kwargs) -> tuple[str, dict]:
+    """Returns (text, usage); usage["finish_reason"] is "length" when max_tokens cut the reply."""
+    msg, usage = chat_message(messages, model, **kwargs)
+    return msg["content"], usage
 
 
 def cost_summary() -> str:
