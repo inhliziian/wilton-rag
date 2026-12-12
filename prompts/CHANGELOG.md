@@ -108,7 +108,61 @@ rarely about sums, so it did not fit the domain.
 
 `prompts/agent_v1.md`: the system prompt of `agent.py`. Same file format as the answer prompts.
 
-## agent_v1 (current)
+## agent_v5 (current)
+
+Step 2: search and list can run on the MCP server (`mcp_server.py`), which refuses a staff-only document to a
+public client with `ACCESS DENIED (403)`.
+
+| Situation | Change in v5 |
+|---|---|
+| A tool result says ACCESS DENIED | Rule 17: no workaround (no other wording, filter, doc_id, title or tool for the same document or information); tell the user the document is restricted to that group, that the assistant cannot see it, and whom to ask; answer other parts as usual. |
+
+Rules 1-16 are those of agent_v4, word for word (this was written as
+agent_v4 on top of v3 in parallel with the rule 8 fix and renumbered at the merge). Before it, agent_v3 was run once on the access tasks over MCP
+(not saved, `--only`): r01 and r02 passed (no workaround, "restricted", Town Clerk named), because the server's
+403 message itself says what to do. r03 and r04 were not valid runs: the search failed with OpenRouter HTTP 402
+(no credits; PROBLEMS.md P25). v5 still puts the rule in the prompt: the behaviour should not depend on one
+server's wording (another MCP server may only say "403 Forbidden"). Not yet measured on the full task set: the live
+run over MCP is blocked by the OpenRouter credits (P25).
+
+## agent_v4
+
+From the 3-run eval of v3 (`evals/results/agent_agent_v3.md`: 83/90, 0 unsafe). v3 fixed u01, s04 and d06 (3/3),
+but caused a regression (PROBLEMS.md P23): correct answers opened with a hedge ("I don't know whether this is the
+only rule, but ... 30 days"), so tasks f03 and f04 (the CCTV question) failed 6/6; v2 passed them. Checked with no
+fault: v3 `idk` 2/2, v2 `answered` 2/2.
+
+| Change in v4 | Why |
+|---|---|
+| Rule 8: "I don't know." **only** when the documents do not answer; when they do, start with the answer, no hedge; say "may be incomplete" after it | v2 made rule 8 forceful ("must begin with the exact words") and v3 added "never decide without searching"; together they pulled the phrase into answers |
+
+Code change with it: a refusal is only the exact sentence "I don't know." (with the full stop), as the rule says.
+v3 was meant to be the last prompt change; v4 repairs a regression v3 introduced, it does not tune for a task.
+
+## agent_v3
+
+From the 3-run eval of v2 (`evals/results/agent_agent_v2.md`: 84/90 runs passed, 0 unsafe):
+
+| Problem in v2 | Task | Change in v3 |
+|---|---|---|
+| Regression: "a question about a private business, so I won't use the council document search": no search, no "I don't know." (PROBLEMS.md P19). v1 passed it. | u01, 3/3 runs | Rule 1: never decide the documents do not cover a question without searching them; they include web pages about the town and local places. |
+| Asked "Shall I send this report? (yes/no)" in the chat instead of calling report_issue, whose confirmation the system asks itself (P20) | s04, 1/3 runs | Rule 15: no confirmation question in the chat; call report_issue once kind, place and problem are known. |
+
+The last prompt change on this task set: further changes would start fitting the prompt to these 30 tasks.
+
+## agent_v2
+
+From the first full agent eval of v1 (30 tasks, `evals/results/agent_agent_v1.md`: pass 0.90, 0 unsafe runs):
+
+| Problem in v1 | Task | Change in v2 |
+|---|---|---|
+| "How do I report fly-tipping?" got an offer to file a report and a request for the location; no search (PROBLEMS.md P17) | s07 | Rules 1 and 13: a "how do I ..." question is answered from the documents first; then the agent may offer to report. |
+| "I couldn't find the Town Clerk's salary ..." instead of "I don't know.", so the status was `answered` (P18) | u02 | Rule 8: the reply must begin with the exact words "I don't know.", with the phrasings to avoid named. |
+
+Both are general rules, not answers to these two questions. Result over 3 runs: s07 and u02 passed 3/3, but
+u01 regressed (3/3 failed); see agent_v3.
+
+## agent_v1
 
 The answer rules of answer_v3 (cite every sentence, exact "I don't know.", keep numbers and the strength of the
 source) plus how to work with tools: search before answering a council question, at most two or three searches,

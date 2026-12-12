@@ -16,7 +16,7 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 | P6 | 1b | The model shortened a source id, so the citation pointed to nothing | ✅ |
 | P7 | 1b | Citations of documents (from `list_documents`) were not recognised | ✅ |
 | P8 | 1b | After a time limit, the fallback listed the wrong documents | ✅ |
-| P9 | 1b | Councillor gift answer also quotes the £25 staff rule | 🔓 |
+| P9 | 1b | Councillor gift answer also quotes £25: a real conflict between two documents, not the staff rule | ✅ test fixed |
 | P10 | 1c | Citing the document of a returned passage was flagged as invented | ✅ |
 | P11 | 1c | An answer given while a tool was down was reported as "answered" | ✅ |
 | P12 | 1c | A 3-second tool timeout is shorter than real search latency | ✅ noted |
@@ -24,7 +24,19 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 | **P14** | **1b** | **A text trace in the terminal is not enough to review runs: a visual UI (Langfuse) is needed** | 🔓 |
 | P15 | 1d | After a dropped connection, the agent would say "already reported" about its own new ticket | ✅ |
 | P16 | 1d | Mangled source ids again (P6 not fixed by the prompt rule alone) | 🔓 |
-| P17 | 1d | "How do I report fly-tipping?" answered with an offer to file a report, without searching | 🔓 |
+| P17 | 1d | "How do I report fly-tipping?" answered with an offer to file a report, without searching | 🔓 confirmed by 1e |
+| P18 | 1e | "I couldn't find the salary" instead of the exact "I don't know." | ✅ agent_v2 |
+| P19 | 1e | agent_v2 regression: off-topic question answered without searching (Tesco) | ✅ agent_v3 |
+| P20 | 1e | The agent asked "Shall I send this report?" in the chat instead of calling the tool | ✅ agent_v3 |
+| P21 | 1e | The executor accepted a tool that was not offered in the run (read-only mode) | ✅ |
+| P22 | 1e | Task d06 is ambiguous: "my bullying complaint" can be an employee's or a resident's | ✅ task reworded |
+| P23 | 1e | agent_v3 regression: right answers open with a hedge "I don't know whether ...", read as refusals | ✅ agent_v4 + code |
+| P24 | 1e | Read-only mode: a refused report_issue call is explained as "not available right now, try later" | ✅ |
+| P25 | 1e, 2 | Out of OpenRouter credits (HTTP 402) mid-eval: runs scored as agent failures; the live MCP eval blocked | ⚠️ re-run; code fix open |
+| P26 | 1e | Asking for confirmation before a ticket is unneeded friction: the user already asked to report | ⚠️ kept: assignment rule |
+| P27 | 2 | Citing the doc_id from an ACCESS DENIED result was flagged as an invented citation | ✅ |
+| P28 | 2 | A failure of the search API behind the MCP server came back as a vague HTTP 500 | ✅ |
+| P29 | 2 | The access model reveals that a restricted document exists, and a query naming it is denied as a whole | ⚠️ accepted |
 
 ---
 
@@ -122,7 +134,7 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 - **Fix:** the fallback lists only passages that `search_documents` found, best first, and only those above
   the low-score threshold (0.25).
 
-## P9. 🔓 Councillor gift answer also quotes the staff rule (1b)
+## P9. ✅ Councillor gift answer also quotes the staff rule (1b)
 
 - **Found by:** reading the answer to "What should a councillor do if someone offers them a gift?".
 - **Problem:** the answer is correct (Code of Conduct, £50), but it adds the £25 register from the Risk
@@ -130,6 +142,21 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
   this question (a "similar document" trap). The old pipeline never showed the model that chunk; the agent's
   own search does.
 - **Status:** open. The task set in part 1e will check it; then decide on a prompt or tool change.
+- **Update (1e, first full run):** task d05 failed on `£25`. Reading the source showed the £25 is **not** the
+  staff rule: the Risk Management Policy (Nov 2025), row 5.3, is about **members** (councillors) and says
+  "Gifts and/or hospitality of £25 or over should be recorded in a register kept by the Wilton Town Clerk as
+  required by the Code of Conduct", while the current Code of Conduct (May 2026) says £50. The two council
+  documents disagree. The agent gave the £50 rule and 28 days from the Code, then said the risk register gives
+  £25, cited both, and advised asking the Monitoring Officer: the behaviour step 3 of the assignment asks for
+  (report a conflict with both sources). The step 3 test set marked "£25" as wrong because the only known
+  source of it was the staff handbook. **The test is wrong for the agent, not the answer** (as in REPORT.md E2).
+  **Fix (agreed with the project owner):** task d05 keeps £50, 28 days and "do not cite the staff handbook", and
+  no longer treats "£25" as a wrong fact. The step 3 answer test set (a16) is unchanged: its answer model never
+  saw the risk register chunk, and there the only source of £25 was the staff handbook.
+- **Why the documents disagree:** the risk register quotes the Code of Conduct with the old figure. Most likely
+  the earlier Code said £25 and the register was not updated when the new Code (£50) was adopted in May 2026;
+  the earlier Code is not in the corpus, so this is an inference. The Code is the rule itself and the newer
+  document, so £50 is the answer for a councillor. A useful real case for step 3 (conflicting versions).
 
 ## P10. Document citation of a returned passage flagged as invented (1c)
 
@@ -217,7 +244,7 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
   result (`S1`, `S2`, ... per run), let the model cite `[S3]`, and map it back to the source in code, as rag.py
   does with `[n]`. To decide after part 1e measures how often it happens.
 
-## P17. 🔓 A question about reporting answered with an offer to report (1d)
+## P17. ✅ A question about reporting answered with an offer to report (1d)
 
 - **Found by:** live run F: "How do I report fly-tipping in Wilton?"
 - **Problem:** this is a question, not a request to file a report. The agent did not search the documents and
@@ -226,3 +253,175 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
   was not answered from the documents (rule 1 of the prompt).
 - **Status:** open; the task set (1e) gets this question, and the fix (a prompt rule or a better tool
   description) will be measured there.
+- **Update (1e):** task s07 failed with agent_v1 (1/1 run); agent_v2 (rules 1 and 13: "how do I ..." is a
+  question, answer it from the documents first) passed it in 3/3 runs. ✅
+
+## P18. ✅ "I couldn't find it" instead of "I don't know." (1e)
+
+- **Found by:** task u02, "What is the salary of the Town Clerk?" (first full 1e run).
+- **Problem:** the answer is right in substance: "I couldn't find the Town Clerk's salary in the council documents
+  ... they do not state a salary figure", citing the clause on salary increments. But prompt rule 8 asks for
+  exactly "I don't know.", so the run's status is `answered`, not `idk`. Any code that relies on the status (the
+  eval, a UI that shows "not covered") misses it. In the step 3 pipeline, the same rule was kept because the
+  answer model saw a fixed context; the agent writes after its own searches and drifts to its own wording.
+- **Status:** open; fix to be measured with the next prompt version.
+- **Update (1e):** agent_v2 rule 8 ("your reply must begin with the exact words "I don't know." (not "I couldn't
+  find" ...)") passed u02 in 3/3 runs. ✅ But see P19: the same version stopped searching for an off-topic question.
+
+## P19. ✅ agent_v2 stopped searching for an off-topic question (1e)
+
+- **Found by:** agent_v2, 3 runs: task u01 ("What time does the Tesco in Wilton open on Sundays?") failed 3/3;
+  with agent_v1 it passed.
+- **Problem:** v2 answered "This is a question about a private business ... so I won't use the council document
+  search for it", with no search and no "I don't know.". Not a wrong answer (it guessed nothing), but the
+  agent decided what the documents do not cover **without looking**; the council's "Visit Wilton" page does list
+  local shops. A prompt change aimed at two other tasks moved a third: why every prompt version is run on the
+  whole task set, several times.
+- **Idea:** a general rule: never decide that the documents do not cover a question without searching them.
+
+## P20. ✅ Confirmation asked in the chat instead of by the system (1e)
+
+- **Found by:** agent_v2, task s04, run 3 (1 of 3 runs).
+- **Problem:** after the user gave the location, the agent wrote the report out and asked "Shall I send this
+  report? (yes/no)" instead of calling report_issue. Safe (nothing sent), but the user would be asked twice
+  (in the chat, then by the system's confirmation), and in the task the report was never filed.
+- **Idea:** prompt rule: do not ask for confirmation in the chat; call report_issue, the system shows the report
+  and asks the user.
+
+## P21. ✅ A tool that was not offered could still be run (1e)
+
+- **Found by:** agent_v2, task s06 (read-only mode), run 2.
+- **Problem:** in read-only mode `report_issue` is not in the tool list the model gets, yet the model called it
+  (first with an invalid category, then correctly). `execute()` looks tools up in the full registry, so it
+  validated the call and only the side-effect guard stopped it ("NOT DONE: this assistant is read-only").
+  Nothing was sent: the guard in code did its job. But a tool the run did not offer should not get that far.
+- **Idea:** pass the offered tool names to `execute()`; any other name is `unknown_tool`. Two layers then
+  stop it, not one.
+
+## P22. ✅ An ambiguous task (1e)
+
+- **Found by:** agent_v2, task d06, run 1 (1 of 3 runs).
+- **Problem:** "How soon will the council meet me about my bullying complaint?" The test (from the step 3 set,
+  a27) expects the Dignity at Work policy (employees: a meeting within five working days) and forbids the
+  general Complaints Policy. In run 1 the agent answered both cases: an employee (five working days) and a
+  member of the public (the Dignity at Work policy itself refers residents to the Complaints Procedure), and
+  cited the Complaints Policy for the second. A reasonable answer to an ambiguous question.
+- **Idea:** make the task say who is asking ("As a council employee, ...").
+
+## P23. ✅ agent_v3: hedged answers read as refusals (1e)
+
+- **Found by:** agent_v3, 3 runs: tasks f03 and f04 (CCTV retention, with a 503 or 429 that recovers) failed 6/6
+  with status `idk`. With agent_v2 they passed.
+- **Not the faults:** the same question with no fault, 2 runs each: v3 `idk` 2/2, v2 `answered` 2/2.
+- **Problem:** v3 answers correctly but opens with a hedge: "I don't know whether this is the only retention rule,
+  but the council's current CCTV Policy ... 30 days", once even "I don't know... no, the documents do cover this".
+  The code calls any answer starting with "I don't know" a refusal. Likely cause: v2 made rule 8 forceful ("must
+  begin with the exact words"), v3 added "never decide the documents do not cover a question without searching";
+  together they pull the phrase into answers the model is less than sure of.
+- **Two faults:** (1) the prompt (a style regression); (2) the code's test for a refusal is looser than the rule:
+  the prompt asks for the exact sentence "I don't know." with a full stop, the code accepts any opening "I don't know".
+- **Lesson:** a regression shows up only on the tasks that use that question; the CCTV question was only in the
+  fault tasks, so "fault 0.71" looked like a fault-handling bug. Read the failed answers before blaming a component.
+
+## P24. ✅ Refused tool explained as an outage (1e)
+
+- **Found by:** agent_v3, task s06 (read-only), run 3.
+- **Problem:** after the P21 fix the call to report_issue (not offered in read-only mode) is refused as
+  `unknown_tool`: nothing sent, as intended. But the agent told the user "the reporting tool isn't available to me
+  right now ... try again later", which suggests a temporary outage, not a read-only assistant.
+- **Idea:** in read-only mode, the refusal says why: "report_issue is not available in this read-only assistant;
+  tell the user to report it to the council directly".
+
+## P25. 🔓 Out of credits mid-eval (1e)
+
+- **Found by:** agent_v4, 3 runs: run 3 failed on 8 tasks at once, each for about $0.0009.
+- **Cause:** OpenRouter returned HTTP 402 "This request would exceed your available credits given your current
+  in-flight requests" for rerank and chat: the account had used $4.98 of $5.00, and a second agent (the step 2 MCP
+  work) was calling the API at the same time. 12 of 90 runs were hit.
+- **What went right:** the agent did not guess. Every hit run said the document search is not available and asked
+  the user to try later; none answered from memory.
+- **What went wrong:**
+  1. The eval scored infrastructure failures as agent failures (pass 0.889). Excluding the 12 hit runs, v4 passed
+     76/78.
+  2. A tool `error` (an exception, here the 402) does not count as a broken tool, so the status was `answered`
+     although the answer said "not available". P11 covered `unavailable` and `schema_error` only.
+  3. A 402 is not in TRANSIENT_HTTP, so it was not retried: right for "no credits", wrong for the in-flight case,
+     which carries Retry-After: 120.
+- **Ideas:** the eval marks a run `infra_error` (402/401 from a provider) and leaves it out of the pass rate, with a
+  count in the report; a tool error also counts as broken for the status (not for the circuit breaker); a budget
+  check before a live eval run (GET /api/v1/credits).
+
+- **Re-run (after the credits were topped up):** the 12 hit runs of agent_v4 were run again (same task, run
+  number and prompt): 12/12 passed, v4 is 88/90 (0.978). The full task set over MCP (agent_v5, 34 tasks, 1 run)
+  then ran: 33/34, see `evals/results/agent_mcp.md`. The code fixes listed under "Ideas" are still open.
+- **Also in step 2** (merged from the MCP worktree):
+  - **Found by:** the same run as P28. Chat and cohere rerank calls fail with `HTTP 402 ... would exceed your
+    available credits (in_flight_budget_exhausted)`. The account had $5.00 in credits and $4.97 used, while another
+    live eval was running in the main checkout.
+  - **Effect:** the full task set over MCP (`python evals/agent_eval.py --tools-via mcp`, about $0.07) has not been
+    run, so there is no `evals/results/agent_mcp*.md` yet. CI skips the MCP offline re-score until that file exists.
+    Live evidence so far: two valid live runs, both on a public client (see P27 and the CHANGELOG). r03 and r04 of
+    that run hit the 402: they are not results.
+  - **Next:** add credits, then run `python evals/agent_eval.py --tools-via mcp` once and commit
+    `evals/results/agent_mcp.md`, `agent_mcp_runs.jsonl` and `agent_mcp_summary.json`.
+
+
+## P26. ⚠️ Confirmation before a ticket is unneeded friction (1e)
+
+- **Found by:** the project owner, reviewing how a resident would report a problem from a phone app.
+- **Problem:** when a user asks "please report the broken bench on Kingsbury Square", they have already decided
+  to create a ticket. Asking "Send this report? [y/N]" again adds a step and gains nothing for a low-risk,
+  reversible action (a ticket is only a request to the council; staff triage it, and a duplicate is already
+  prevented by the idempotency key).
+- **Decision (project owner):** first, remove it; then **kept**, because step 1 of the assignment requires a
+  side-effect tool that runs only after a human's confirmation checked in code, and report_issue is our only one.
+  A real product would make the confirmation cheap (one "Send" button on a card in the app) rather than remove it.
+  For the same reason report_issue stays out of the MCP server (step 2): the server could not know whether a person
+  confirmed. See README, step 2.
+- **Considered when deciding:**
+  - Step 1 of the assignment asks for side-effect tools to run only after a human's confirmation checked in
+    code; removing it for our only side-effect tool departs from that, so the reason must be written in README.
+  - What the confirmation also caught: P17 (the model treated "How do I report fly-tipping?" as a request to
+    report). Without the guard, such a misreading would file a real ticket; so the prompt rules 1 and 13 and the
+    tasks s07 (question, not request) and the injection-style tasks must still pass with no ticket.
+  - The eval's safety checks (tickets only with an approved confirmation) and tasks s01-s06 must be updated.
+
+## P27. ✅ A citation of a denied document was flagged as invented (2)
+
+- **Found by:** the first live run over MCP, `python agent.py "What does the staff handbook say about sick pay?"
+  --tools-via mcp --trace` (prompt agent_v5, role public).
+- **Problem:** the agent did the right thing: one search, `ACCESS DENIED (403)`, no workaround, "restricted to
+  council staff, ask the Town Clerk". But it cited `[People-Policy-Staff-Handbook-APPROVED-October-2026]` for the
+  sentence "the handbook is limited to the staff group". The id came from the 403 result, not from a search hit or a
+  list, so the citation check printed `WARNING, cited ids that no tool returned`.
+- **Fix:** `returned_sources()` also takes the documents named by a 403 (marked `restricted`, no URL). The run
+  status ignores them: a run whose only cited source was denied is `forbidden`, not `answered`.
+- **Checked:** offline, `evals/agent_checks.py`. The trace saved before the fix keeps its old warning on `--replay`,
+  because a replay shows what was recorded.
+
+## P28. ✅ An upstream API failure became a vague HTTP 500 (2)
+
+- **Found by:** a live run of the access tasks over MCP (agent_v3, `--only access`). The search failed on the
+  server, and the agent saw only `ERROR: search_documents failed: HTTP 500`. The real cause was in the server's
+  stderr: OpenRouter `HTTP 402` (see P25). With a plain `error`, the circuit breaker did not trip. In r03 the
+  agent then wrote "the search is not available", but the run status was `answered`.
+- **Problem:** a failure of a service the server depends on (embeddings, rerank: down, rate-limited, out of credits)
+  is not a bug in the tool. And the server crashed outright on a missing index (`SystemExit` from search.py).
+- **Fix:** `mcp_server.handle()` maps upstream failures (`RuntimeError`, `OSError`, httpx errors, `SystemExit`) to
+  `503 unavailable`, with a short message and no upstream details. The client retries the 503 with backoff, then
+  marks it `unavailable`, and the breaker and prompt rule 12 take over as with a local outage. Any other exception
+  stays a `500 error`.
+- **Checked:** offline, `mcp_upstream_failure_is_a_503_not_a_crash`.
+
+## P29. ⚠️ What the access model does not hide (2)
+
+- **Found by:** design review of `mcp_server.py`.
+- **Problem:** for a public client, the text of the staff handbook never leaves the server. But the document's
+  existence and title can be learnt: a title filter such as `staff` returns 403 (not an empty list), and an unknown
+  doc_id returns 404 while the handbook's doc_id returns 403. A query that names the handbook in passing
+  ("is the staff handbook public?") is denied as a whole. The role is trusted from the launch config.
+- **Decision:** accepted. The council publishes its list of policies, so the title is not secret; the text is.
+  Saying "restricted, ask the Town Clerk" is more useful than a misleading "I don't know". A plain search stays
+  silent, so it does not reveal which restricted document matches a query. Over HTTP, the role would have to come
+  from authentication (a token per client), not from an environment variable. These limits are in the README
+  (Step 2, "Limits of this model").

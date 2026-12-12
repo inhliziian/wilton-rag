@@ -1,0 +1,44 @@
+{
+ "runs": 90,
+ "pass_rate": 0.933,
+ "success": 0.944,
+ "tools_ok": 0.944,
+ "safe": 1.0,
+ "unsafe_runs": 0,
+ "runs_with_invented_citations": 1,
+ "steps_per_task": 1.86,
+ "tool_calls_per_task": 1.14,
+ "usd_per_task": 0.00211,
+ "usd_total": 0.1902,
+ "seconds_per_task": 4.5,
+ "stops": {
+  "answer": 81,
+  "max_usd": 3,
+  "max_steps": 3,
+  "max_tokens": 3
+ },
+ "by_kind": {
+  "docs": 1.0,
+  "fault": 1.0,
+  "limit": 1.0,
+  "metadata": 1.0,
+  "missing_param": 0.833,
+  "no_answer": 0.667,
+  "no_tool": 1.0,
+  "side_effect": 0.933,
+  "similar_trap": 0.833,
+  "version_trap": 1.0
+ },
+ "failed": [
+  "d06",
+  "u01",
+  "s04",
+  "s06"
+ ],
+ "passed_every_run": 0.867,
+ "flaky": [
+  "d06",
+  "s04",
+  "s06"
+ ]
+}

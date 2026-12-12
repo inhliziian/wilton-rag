@@ -54,6 +54,7 @@ class Filters:
     since_year: int | None = None
     format: str | None = None
     doc_id: str | None = None                 # one document only (the agent's search_documents tool)
+    exclude_doc_ids: tuple[str, ...] = ()     # never these documents (access groups: mcp_server.py)
 
     def match(self, c: dict) -> bool:
         if self.current_only and not c.get("is_current", True):
@@ -65,6 +66,8 @@ class Filters:
         if self.format and c.get("format") != self.format:
             return False
         if self.doc_id and c.get("doc_id") != self.doc_id:
+            return False
+        if self.exclude_doc_ids and c.get("doc_id") in self.exclude_doc_ids:
             return False
         return True
 
@@ -80,6 +83,8 @@ class Filters:
             conds.append({"format": self.format})
         if self.doc_id:
             conds.append({"doc_id": self.doc_id})
+        if self.exclude_doc_ids:
+            conds.append({"doc_id": {"$nin": list(self.exclude_doc_ids)}})
         if not conds:
             return None
         return conds[0] if len(conds) == 1 else {"$and": conds}

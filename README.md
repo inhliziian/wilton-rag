@@ -338,6 +338,110 @@ Pull requests never receive the key; without the secret the live job falls back 
 Current results (prompt v3, judge v2): deterministic 0.95, calibrated judge correct 0.97 (0 wrong), faithfulness 0.95,
 10/10 unanswerable -> "I don't know", 0 false "I don't know". Details and error analysis in [REPORT.md](REPORT.md).
 
+## Step 2: MCP server (agent block)
+
+`mcp_server.py` serves the agent's two **read-only** tools, `search_documents` and `list_documents`, over the
+[Model Context Protocol](https://modelcontextprotocol.io) (official Python SDK `mcp==2.3.0`, stdio transport). It
+reuses `tools.py`: the same code, the same Pydantic input and output schemas, and the same versioned descriptions
+(`prompts/tools_v1.json`). `agent.py --tools-via mcp` connects to it as an MCP client and takes its tool specs from
+the server's `list_tools`, so the model reads one set of descriptions whichever way the tools run.
+
+```
+agent.py (loop, limits, retries, faults, trace, confirmation guard, report_issue)
+   |  MCP over stdio (JSON-RPC), WILTON_MCP_ROLE=public|staff set in the launch config
+   v
+mcp_server.py: input validation -> access check (config/mcp_access_v1.json) -> tools.py -> index (read-only)
+```
+
+### Run it
+
+```bash
+python mcp_server.py --check                         # the tools and the access rules of this role, then exit
+python agent.py "How long are CCTV recordings kept?" --tools-via mcp --trace
+python agent.py "What does the staff handbook say about sick pay?" --tools-via mcp --trace   # ACCESS DENIED
+python agent.py "What does the staff handbook say about sick pay?" --tools-via mcp --role staff
+python agent.py --replay traces/<file>.json          # MCP calls marked "via MCP", denials as FORBIDDEN (403)
+python evals/agent_eval.py --tools-via mcp           # all tasks over MCP + the access tasks -> evals/results/agent_mcp*
+```
+
+The agent starts the server itself (a subprocess per role, kept for the whole run). The loop does not change: the
+same limits, retries with backoff, fault injection (`--faults`, applied around the MCP call), circuit breaker,
+trace and confirmation guard. `report_issue` stays **local**: it has a side effect, and the person's "yes" and
+the idempotency key are produced in the client, next to the person; a server cannot see whether a human
+confirmed. A read-only server is also safe to hand to any client.
+
+**Claude Code** (project `.mcp.json`, or `claude mcp add wilton-docs -e WILTON_MCP_ROLE=public -- <python> <path>/mcp_server.py`)
+and **Claude Desktop** (`claude_desktop_config.json`) use the same block:
+
+```json
+{
+  "mcpServers": {
+    "wilton-docs": {
+      "command": "/path/to/wilton-rag/.venv/bin/python",
+      "args": ["/path/to/wilton-rag/mcp_server.py"],
+      "env": {"WILTON_MCP_ROLE": "public"}
+    }
+  }
+}
+```
+
+The server needs the built index (`make run` once) and `OPENROUTER_API_KEY` in `.env` (query embeddings and rerank).
+
+### Access model
+
+- **Only the indexed corpus, read-only.** Two tools; no file paths, no SQL, no shell, no tool that writes. Asking
+  for any other tool (`report_issue`, `read_file`, ...) is a 404.
+- **Validated arguments.** The server validates every call with the tool's Pydantic model (unknown fields,
+  wrong types, a query over 300 characters, `k` over 8, `limit` over 50: 400 with the reason), and a `doc_id`
+  must be an indexed document (404; `../../.env` is just an unknown id). The client does not pre-validate MCP
+  calls: the server is the boundary.
+- **Access groups, on the server.** `config/mcp_access_v1.json` (versioned, not in the code) puts the staff
+  handbook (`People-Policy-Staff-Handbook-APPROVED-October-2026`, internal HR rules: pay, sickness, discipline) in
+  the group `staff`; every other document is `public`. The role comes from `WILTON_MCP_ROLE` in the launch config
+  (default `public`; an unknown role stops the server: fail closed). The model cannot change it.
+- **For a `public` client, a restricted document's text never leaves the server:**
+  - a plain search or list **silently leaves it out**, before ranking (BM25 and the Chroma `where`), so it takes no
+    place in the top k; a second check after the search drops anything restricted that got through;
+  - a request that **names** it is refused with a structured `ACCESS DENIED (403): document ... belongs to group
+    'staff' ... ask the Town Clerk`: its `doc_id`, a title filter that matches only restricted documents
+    (`staff`, `staff handbook`), or a query that names it (`staff handbook`, `people policy`).
+
+  Why both: silent filtering keeps ordinary answers clean and does not reveal *what* a restricted document is
+  about (a denial on a plain search would say "a hidden document matches your query"). An explicit denial when the
+  user asks for the document by name is honest: the user learns it exists and is restricted, and whom to ask,
+  instead of a misleading "I don't know".
+- **In the agent**, a 403 is the executor status `forbidden`: not retried (the same call fails the same way), shown
+  in `--trace`/`--replay` as `FORBIDDEN (403)` with the document, group and role, and the document goes into a
+  per-question breaker: a later call with its `doc_id` is not sent. A run whose only source was denied gets the
+  status `forbidden`. Prompt `agent_v5` rule 17: no workaround after ACCESS DENIED; say it is restricted and
+  whom to ask. Every server call is logged (role, tool, arguments, decision; no text) to `traces/mcp_audit.jsonl`.
+
+**Limits of this model.** The role is trusted from the launch config: whoever can start the server can start it
+as `staff` (fine for stdio, where client and server run as the same user; an HTTP deployment would need real
+authentication, e.g. OAuth, and a role per token). The existence and title of a restricted document are not
+secret: a title filter or a 404/403 difference reveals them (the council publishes its policy list anyway). A query
+that names the handbook in passing is denied as a whole. Access is per document, not per passage. The index files
+themselves are not protected from someone with shell access: the server protects the MCP path only.
+
+### Why MCP and not plain function calling
+
+With function calling the tools live inside `agent.py`: only this agent can use them, and every other agent
+would copy `tools.py`, its descriptions and, worse, its access rules. As an MCP server:
+
+- **Who else uses it:** Claude Desktop and Claude Code for council staff and developers (config above), other
+  agents and clients of the council (a website chat, an internal staff assistant started with `staff`, a
+  scheduled report), in any language that has an MCP client. One server, many agents.
+- **One place for access control and descriptions.** The staff-only rule is checked once, on the server, for every
+  client, and cannot be talked around by a prompt. The tool descriptions and schemas come from the server's
+  `list_tools`, so a new description version reaches every client at once.
+- **Reuse without copying code.** A client needs a config block, not our Python, index or API key.
+- **A separate process with its own permissions.** The server reads only the index and the manifest; it can run
+  as another OS user, in a container with a read-only file system, or on another machine, with its own API key
+  and cost; the agent process never touches the documents directly. Its cost (embeddings, rerank) is reported back
+  in each result's `_meta`, so the agent's USD limit still counts it.
+
+What it costs: a subprocess and JSON-RPC per call (~10 ms on top of the search), and a second place to deploy.
+
 ## Files
 
 | Path | What |
@@ -363,6 +467,9 @@ Current results (prompt v3, judge v2): deterministic 0.95, calibrated judge corr
 | `evals/thresholds.json` | CI limits |
 | `evals/calibrate.py`, `evals/human_labels.jsonl` | judge calibration against human scores |
 | `evals/results/` | latest results: `retrieval.md`, `answers.md`, `answers.jsonl` (saved answers for offline CI) |
+| `mcp_server.py` | MCP server (stdio): read-only `search_documents`, `list_documents`, validation, access groups |
+| `mcp_client.py` | the agent's MCP client: starts the server, lists its tools, calls them from synchronous code |
+| `config/mcp_access_v1.json` | access groups: which documents are staff-only, roles, whom to ask |
 | `.github/workflows/` | offline and live eval workflows |
 | `Makefile` | one-command run and eval targets |
 | `REPORT.md` | metrics and error analysis |

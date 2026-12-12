@@ -79,19 +79,24 @@ class SearchOut(Out):
 
 LOW_SCORE = 0.25                # same value as the retrieval gate in rag.py (MIN_SCORE)
 _searcher = None
+_searcher_lock = threading.Lock()
 
 
 def _get_searcher():
     global _searcher
-    if _searcher is None:
-        from search import Searcher           # imported here: loading chunks, BM25 and Chroma takes a few seconds
-        _searcher = Searcher("structured")
+    with _searcher_lock:                      # the MCP server warms up in a thread while a call may arrive
+        if _searcher is None:
+            from search import Searcher       # imported here: loading chunks, BM25 and Chroma takes a few seconds
+            _searcher = Searcher("structured")
     return _searcher
 
 
-def search_documents(args: SearchArgs) -> dict:
+def search_documents(args: SearchArgs, exclude_doc_ids: tuple[str, ...] = ()) -> dict:
+    """exclude_doc_ids: documents this caller may not read (the MCP server's access groups); they are left out
+    before ranking, so they take no place in the top k."""
     from search import Filters
-    f = Filters(current_only=not args.include_old, doc_type=args.doc_type, doc_id=args.doc_id)
+    f = Filters(current_only=not args.include_old, doc_type=args.doc_type, doc_id=args.doc_id,
+                exclude_doc_ids=tuple(exclude_doc_ids))
     hits = _get_searcher().search(args.query, k=args.k, mode="hybrid_rerank", filters=f)
     results = [{"source_id": h.chunk_id, "title": h.chunk["title"], "section": h.chunk.get("section"),
                 "page": h.chunk.get("page"), "date": h.chunk.get("date"), "is_current": h.chunk.get("is_current", True),
@@ -144,9 +149,11 @@ def _all_docs() -> list[dict]:
     return _docs
 
 
-def list_documents(args: ListArgs) -> dict:
+def list_documents(args: ListArgs, exclude_doc_ids: tuple[str, ...] = ()) -> dict:
     docs = []
     for d in _all_docs():
+        if d["doc_id"] in exclude_doc_ids:
+            continue
         if not args.include_old and d.get("superseded_by"):
             continue
         if args.doc_type and d["doc_type"] != args.doc_type:

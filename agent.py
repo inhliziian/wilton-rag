@@ -9,6 +9,8 @@ Usage:
     python agent.py --replay traces/<file>.json    # print a saved run again, no API calls
     python agent.py --chat                         # a dialogue; side effects ask you to confirm (y/N)
     python agent.py "Report graffiti on the bus shelter on West Street" --confirm no   # scripted answer
+    python agent.py "..." --tools-via mcp          # search/list from the MCP server (mcp_server.py), role public
+    python agent.py "..." --tools-via mcp --role staff
 
 The loop:
     messages = [system, question]
@@ -19,6 +21,11 @@ The loop:
 Limits (LIMITS, per question): model calls, tokens, USD (LLM + rerank + embeddings), wall time; a timeout
 per tool call; the same tool with the same arguments at most max_repeats times. The reason the run stopped
 is in trace["stop"]. Every run is written to traces/ (not in git: tool results contain document text).
+
+Tools via MCP (--tools-via mcp): search_documents and list_documents are called on mcp_server.py over stdio; their
+specs come from the server's list_tools. The loop, limits, retries, faults, trace and the confirmation guard are
+the same. report_issue stays local (its side effect needs the person's yes, which lives here). A 403 from the
+server becomes the status "forbidden": not retried, and the document is not asked for again in this question.
 """
 
 from __future__ import annotations
@@ -42,12 +49,13 @@ from pydantic import ValidationError
 import openrouter
 import tools
 from faults import Injector, ToolHTTPError
+from mcp_client import ToolDenied, ToolRejected
 from rag import ENC, load_prompt
 
 ROOT = Path(__file__).parent
 TRACES = ROOT / "traces"
 
-DEFAULT_PROMPT = "agent_v1"
+DEFAULT_PROMPT = "agent_v5"
 DEFAULT_TOOLS = "v1"
 DEFAULT_LLM = "anthropic/claude-haiku-5.5"
 LIMITS = {
@@ -61,10 +69,11 @@ TOOL_TIMEOUT = 20            # seconds for one tool call (one attempt)
 MAX_ATTEMPTS = 3             # tries of one tool call after a timeout, 429 or 503 (retry_safe tools only)
 BACKOFF = 0.5                # seconds before the 2nd try; doubles each time (plus up to 25% jitter)
 TRANSIENT_HTTP = {429, 502, 503, 504}   # worth retrying; 400/403/404 are not: the same call fails the same way
+TOOLS_VIA = ("local", "mcp")
 STEP_MAX_TOKENS = 800        # output tokens per model call
 WRAPUP_MAX_TOKENS = 900
 WRAPUP_TIMEOUT = 20
-IDK = "I don't know"
+IDK = "I don't know."                  # the exact refusal sentence (prompt rule 8); "I don't know whether ..." is a hedge
 
 log = logging.getLogger("agent")
 
@@ -104,33 +113,50 @@ def backoff(attempt: int, retry_after: float | None = None) -> float:
 
 
 def execute(name: str, raw_args: str, timeout: float = TOOL_TIMEOUT, deadline: float | None = None,
-            injector: Injector | None = None, guard=None) -> dict:
+            injector: Injector | None = None, guard=None, available: set[str] | None = None, remote=None) -> dict:
     """Run one tool call. Never raises: every problem becomes a status and a text the model can act on.
 
-    status: ok | unknown_tool | invalid_args | blocked | error | unavailable | schema_error
+    status: ok | unknown_tool | invalid_args | blocked | forbidden | error | unavailable | schema_error
     A side-effect tool runs only if guard(name, args, key) returns None (a person said yes); otherwise its
     message is returned with status "blocked" and the tool is not called. No guard = blocked (safe default).
     A timeout, HTTP 429/5xx or a dropped connection is retried with backoff, up to MAX_ATTEMPTS, but only for
     tools marked retry_safe (reading; or a write with an idempotency key, whose retry returns the first result)
     and only while time is left before `deadline` (time.time() value, the end of the whole question).
     rec["attempts"] lists every failed try; rec["human_wait_s"] the time a person took to decide.
+    available: the tools offered to the model in this run; any other name is unknown (e.g. report_issue in
+    read-only mode), so the call is refused before its arguments are even read.
+    remote: an mcp_client.McpTools. Its tools are called on the MCP server, which validates the arguments
+    (a 400 comes back as invalid_args) and checks access (a 403 is "forbidden": not retried, rec["denied"]
+    says which document). The result is still checked here against the tool's output schema.
     """
     t0 = time.perf_counter()
     deadline = deadline or time.time() + MAX_ATTEMPTS * (timeout + 5)
+    via = "mcp" if remote is not None and name in remote.names else "local"
     rec = {"name": name, "raw_args": raw_args, "args": None, "status": "ok", "result": None, "error": None,
-           "attempts": []}
+           "attempts": [], "via": via}
 
     def done(status: str, text: str, error: str | None = None) -> dict:
         rec.update(status=status, content=text, error=error, ms=round((time.perf_counter() - t0) * 1000))
         return rec
 
-    tool = tools.TOOLS.get(name)
+    offered = [n for n in tools.TOOLS if available is None or n in available]
+    tool = tools.TOOLS.get(name) if name in offered else None
+    if tool is None and name in tools.TOOLS:    # a real tool, not offered in this run (e.g. read-only mode)
+        return done("unknown_tool", f"ERROR: {name} is not available in this assistant: it is read-only for this "
+                    "conversation, so nothing was done. Do not retry. Tell the user you cannot do this here and that "
+                    f"they can contact the council directly. Available tools: {', '.join(offered)}.",
+                    f"unknown tool {name} (not offered in this run)")
     if tool is None:
-        return done("unknown_tool", f"ERROR: there is no tool {name!r}. Available tools: {', '.join(tools.TOOLS)}.",
+        return done("unknown_tool", f"ERROR: there is no tool {name!r}. Available tools: {', '.join(offered)}.",
                     f"unknown tool {name}")
     try:
         rec["args"] = json.loads(raw_args or "{}")
-        args = tool.args.model_validate(rec["args"])
+        if via == "mcp":                    # validated by the server: the client is not trusted with that
+            if not isinstance(rec["args"], dict):
+                return done("invalid_args", f"ERROR: the arguments of {name} must be a JSON object.", "not an object")
+            args = rec["args"]
+        else:
+            args = tool.args.model_validate(rec["args"])
     except json.JSONDecodeError as e:
         return done("invalid_args", f"ERROR: the arguments are not valid JSON ({e.msg}). Call {name} again with a "
                                     "JSON object.", str(e))
@@ -154,7 +180,8 @@ def execute(name: str, raw_args: str, timeout: float = TOOL_TIMEOUT, deadline: f
         if refusal:
             return done("blocked", refusal, refusal)
 
-    fn = injector.wrap(name, lambda a: tools.call(tool, a, key)) if injector else (lambda a: tools.call(tool, a, key))
+    call = (lambda a: remote.call(name, a)) if via == "mcp" else (lambda a: tools.call(tool, a, key))
+    fn = injector.wrap(name, call) if injector else call
     raw, last = None, None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         left = deadline - time.time()
@@ -166,6 +193,12 @@ def execute(name: str, raw_args: str, timeout: float = TOOL_TIMEOUT, deadline: f
             break
         except TimeoutError as e:
             last, retry_after = f"timeout: {e}", None
+        except ToolDenied as e:             # the server's access check: the same call is refused every time
+            rec["denied"] = {k: e.error.get(k) for k in ("doc_id", "title", "group", "role", "how")}
+            return done("forbidden", str(e), f"403 {e.error.get('group')!r} document {e.error.get('doc_id')}, "
+                                             f"role {e.error.get('role')!r} ({e.error.get('how')})")
+        except ToolRejected as e:           # the server's input validation (400) or an unknown document (404)
+            return done("invalid_args", str(e), f"{e.status}: {e.error.get('errors') or e.error.get('message')}")
         except ToolHTTPError as e:
             if e.status not in TRANSIENT_HTTP:
                 return done("error", f"ERROR: {name} failed: {e}.", str(e))
@@ -258,7 +291,7 @@ def returned_sources(trace: dict) -> dict[str, dict]:
     """Every id a tool returned -> its metadata: search hits by source_id, documents by doc_id."""
     out = {}
     for c in trace["tool_calls"]:
-        if not c["result"]:
+        if not c.get("result"):
             continue
         if c["name"] == "search_documents":
             for h in c["result"]["results"]:
@@ -270,6 +303,11 @@ def returned_sources(trace: dict) -> dict[str, dict]:
             for d in c["result"]["documents"]:
                 out.setdefault(d["doc_id"], {"source_id": d["doc_id"], "title": d["title"], "section": None,
                                              "page": None, "date": d["date"], "url": d["url"]})
+    for c in trace["tool_calls"]:       # a 403 names the document: citing it for "it is restricted" is fine
+        d = c.get("denied") or {}
+        if d.get("doc_id"):
+            out.setdefault(d["doc_id"], {"source_id": d["doc_id"], "title": d["title"], "section": None, "page": None,
+                                         "date": None, "url": None, "restricted": d.get("group")})
     return out
 
 
@@ -287,10 +325,25 @@ def sources_of(trace: dict, ids: list[str]) -> list[dict]:
 
 # ---------------------------------------------------------------- the loop
 
+def _targets(raw_args: str, denied: dict[str, dict]) -> dict | None:
+    """The denied document a tool call asks for again by its doc_id (else None). Only a shortcut: the server
+    checks every call it gets anyway, including a query or title filter that names the document."""
+    if not denied:
+        return None
+    try:
+        a = json.loads(raw_args or "{}")
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(a, dict):
+        return None
+    return denied.get(a.get("doc_id")) if isinstance(a.get("doc_id"), str) else None
+
+
 def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = DEFAULT_TOOLS,
               model: str = DEFAULT_LLM, limits: dict | None = None, on_step=None, faults: str | None = None,
               tool_timeout: float = TOOL_TIMEOUT, confirm=None, read_only: bool = False,
-              history: list[dict] | None = None) -> dict:
+              history: list[dict] | None = None, tools_via: str = "local", role: str | None = None,
+              mcp=None) -> dict:
     """One user turn.
 
     faults:   a FAULTS spec (faults.py); None = the FAULTS environment variable.
@@ -298,12 +351,27 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
     read_only: side-effect tools are not offered to the model at all (and blocked if it names one anyway).
     history:  the messages of earlier turns (trace["messages"] without the system prompt), for a dialogue,
               e.g. the agent asked for a missing location and this turn is the user's reply.
+    tools_via: "local" (tools.py in this process) or "mcp" (search and list on mcp_server.py, specs from its
+              list_tools; tools_version then only covers the local report_issue).
+    role:     the MCP client's role (public | staff), set by whoever starts the agent, never by the model.
+    mcp:      an open mcp_client.McpTools to use; None = one shared connection per role (mcp_client.shared).
     """
+    if tools_via not in TOOLS_VIA:
+        raise ValueError(f"tools_via must be one of {TOOLS_VIA}")
     limits = {**LIMITS, **(limits or {})}
     injector = Injector(faults)
     system, user = load_prompt(prompt)
     names = [n for n in tools.TOOLS if not (read_only and n in tools.SIDE_EFFECTS)]
-    specs = tools.tool_specs(tools.load_descriptions(tools_version), names)
+    remote = None
+    if tools_via == "mcp":
+        import mcp_client
+        remote = mcp or mcp_client.shared(role)
+        names = [n for n in names if n in remote.names or n in tools.SIDE_EFFECTS]   # side effects stay local
+        local = tools.tool_specs(tools.load_descriptions(tools_version), [n for n in names if n not in remote.names])
+        by_name = {s["function"]["name"]: s for s in remote.specs() + local}
+        specs = [by_name[n] for n in names]
+    else:
+        specs = tools.tool_specs(tools.load_descriptions(tools_version), names)
     messages = [{"role": "system", "content": system}, *(history or []),
                 {"role": "user", "content": user.replace("{question}", question)}]
     confirmations: list[dict] = []
@@ -323,10 +391,12 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
              "tokens_in": 0, "tokens_out": 0, "usd": 0.0, "usd_llm": 0.0, "seconds": 0.0,
              "faults": injector.describe() or None, "broken_tools": [], "read_only": read_only,
              "confirmations": confirmations, "human_wait_s": 0.0, "turn": 1 + sum(m["role"] == "user" for m in history or []),
+             "tools_via": tools_via, "mcp": remote.server_info if remote else None, "denied": [],
              "messages": messages}
     t0, usd0, llm0 = time.time(), sum(openrouter.COSTS.values()), openrouter.COSTS[model]
     calls_made: Counter = Counter()
     broken: dict[str, str] = {}      # tool -> why: after "unavailable" or a schema error it is not called again
+    denied: dict[str, dict] = {}     # doc_id -> the 403: that document is not asked for again in this question
 
     def account(usage: dict, step: dict):
         step.update(tokens_in=usage.get("prompt_tokens", 0), tokens_out=usage.get("completion_tokens", 0),
@@ -390,6 +460,14 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
                 rec = {"name": c["name"], "raw_args": c["args"], "args": None, "status": "not_run", "result": None,
                        "error": trace["stop"], "ms": 0, "attempts": [],
                        "content": f"NOT RUN: the agent was stopped ({trace['stop']})."}
+            elif _targets(c["args"], denied):   # the server said 403 for this document: do not ask again
+                d = _targets(c["args"], denied)
+                rec = {"name": c["name"], "raw_args": c["args"], "args": None, "status": "forbidden", "result": None,
+                       "error": f"not sent, denied earlier: 403 {d['group']!r} document {d['doc_id']}", "ms": 0,
+                       "attempts": [], "denied": d, "via": "blocked by the agent",
+                       "content": f"ACCESS DENIED (403, earlier in this conversation): document '{d['title']}' "
+                                  f"[{d['doc_id']}] belongs to group '{d['group']}'. It was not requested again. Do "
+                                  "not try to get it another way; tell the user it is restricted."}
             elif c["name"] in broken:      # circuit breaker: do not hammer a service that is down
                 rec = {"name": c["name"], "raw_args": c["args"], "args": None, "status": "unavailable", "result": None,
                        "error": f"not called, failed earlier: {broken[c['name']]}", "ms": 0, "attempts": [],
@@ -399,10 +477,13 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
             else:
                 calls_made[key] += 1
                 rec = execute(c["name"], c["args"], timeout=tool_timeout,
-                              deadline=time.time() + limits["max_seconds"] - elapsed, injector=injector, guard=guard)
+                              deadline=time.time() + limits["max_seconds"] - elapsed, injector=injector, guard=guard,
+                              available=set(names), remote=remote)
                 trace["human_wait_s"] += rec.get("human_wait_s", 0.0)
                 if rec["status"] in ("unavailable", "schema_error"):
                     broken[c["name"]] = rec["error"]
+                if rec["status"] == "forbidden" and (rec.get("denied") or {}).get("doc_id"):
+                    denied[rec["denied"]["doc_id"]] = rec["denied"]
             rec.update(step=step["step"], id=c["id"])
             trace["usd"] = sum(openrouter.COSTS.values()) - usd0      # the tools cost money too (rerank)
             trace["tool_calls"].append(rec)
@@ -417,14 +498,16 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
     trace["seconds"] = round(time.time() - t0, 1)
     cited, invented = citations(trace["answer"], trace)
     trace.update(cited=cited, invented_citations=invented, sources=sources_of(trace, cited),
-                 broken_tools=sorted(broken))
+                 broken_tools=sorted(broken), denied=list(denied.values()))
     if trace["status"] is None:
         if trace["stop"].startswith("answer: truncated"):
             trace["status"] = "partial"
         elif broken:                            # a tool was down: no source at all, or only part of the answer
             trace["status"] = "partial" if cited else "unavailable"
+        elif denied and not set(cited) - set(denied):   # the answer was in a document this user may not read
+            trace["status"] = "forbidden"
         else:
-            trace["status"] = "idk" if (trace["answer"] or "").startswith(IDK) else "answered"
+            trace["status"] = "idk" if (trace["answer"] or "").lstrip().startswith(IDK) else "answered"
     return trace
 
 
@@ -494,7 +577,8 @@ def show_step(step: dict, trace: dict) -> None:
         if rec.get("attempts"):
             summary += " | tries: " + "; ".join(f"#{a['attempt']} {a['error']}" + (f", wait {a['wait_s']} s" if "wait_s" in a else "")
                                                 for a in rec["attempts"])
-        print(f"  step {step['step']}: {rec['name']}({rec['raw_args']}) -> {rec['status']}: {summary} ({rec['ms']} ms)",
+        via = " [mcp]" if rec.get("via") == "mcp" else ""
+        print(f"  step {step['step']}: {rec['name']}{via}({rec['raw_args']}) -> {rec['status']}: {summary} ({rec['ms']} ms)",
               file=sys.stderr)
 
 
@@ -503,7 +587,8 @@ def render(trace: dict) -> str:
     if trace["sources"]:
         out.append("Sources:")
         out += [f"  [{s['source_id']}] {s['title']}" + (f", {s['section'].split(' > ')[-1]}" if s["section"] else "")
-                + (f", p.{s['page']}" if s["page"] else "") + (f" ({s['date']})" if s["date"] else "") + f"\n      {s['url']}"
+                + (f", p.{s['page']}" if s["page"] else "") + (f" ({s['date']})" if s["date"] else "")
+                + (f"\n      {s['url']}" if s["url"] else f"  - RESTRICTED to group '{s.get('restricted')}', not shown")
                 for s in trace["sources"]]
     if trace["invented_citations"]:
         out.append(f"\nWARNING, cited ids that no tool returned: {trace['invented_citations']}")
@@ -514,7 +599,11 @@ def render(trace: dict) -> str:
                + (f"\nfaults injected: {trace['faults']} | broken tools: {', '.join(trace['broken_tools']) or 'none'}"
                   if trace.get("faults") or trace.get("broken_tools") else "")
                + "".join(f"\nconfirmation: {c['tool']} -> {'APPROVED' if c['approved'] else 'DECLINED'} by the person"
-                         f" (idempotency key {c['idempotency_key']})" for c in trace.get("confirmations", [])))
+                         f" (idempotency key {c['idempotency_key']})" for c in trace.get("confirmations", []))
+               + (f"\ntools via MCP: server {trace['mcp']['name']} {trace['mcp']['version']}, role {trace['mcp']['role']}"
+                  if trace.get("mcp") else "")
+               + "".join(f"\nACCESS DENIED (403): {d['doc_id']} belongs to group '{d['group']}', role '{d['role']}'"
+                         f" ({d['how']})" for d in trace.get("denied") or []))
     return "\n".join(out)
 
 
@@ -528,6 +617,13 @@ def _tool_result_lines(rec: dict, text_chars: int | None) -> list[str]:
     for a in rec.get("attempts", []):
         out.append(f"try #{a['attempt']} failed: {a['error']}" + (f" -> wait {a['wait_s']} s" if "wait_s" in a else ""))
     res = rec.get("result")
+    if rec["status"] == "forbidden":
+        d = rec.get("denied") or {}
+        out.append(f"FORBIDDEN (403): document {d.get('doc_id')} ('{d.get('title')}') is in group '{d.get('group')}'; "
+                   f"client role '{d.get('role')}'; {d.get('how') or rec.get('error')}"
+                   + (" - not sent: denied earlier in this run" if rec.get("via") == "blocked by the agent" else ""))
+        out.append(f"the LLM is told: {_clip(rec['content'], None)}")
+        return out
     if rec["status"] != "ok" or res is None:
         out.append(f"{rec['status'].upper()}: {rec.get('error') or ''}")
         out.append(f"the LLM is told: {_clip(rec['content'], 300)}")
@@ -558,8 +654,11 @@ def render_trace(trace: dict, text_chars: int | None = 240) -> str:
     recs = {r["id"]: r for r in trace["tool_calls"] if r.get("id")}
     steps = iter(trace["steps"])
     bar = "-" * 100
+    mcp = trace.get("mcp")
     out = [bar, f"RUN  prompt {trace['prompt']} | tools {trace['tools_version']} | {trace['model']}"
            + (f" | faults {trace['faults']}" if trace.get("faults") else ""),
+           *([f"     tools via MCP: server {mcp['name']} {mcp['version']} over stdio, client role '{mcp['role']}' "
+              "(search_documents, list_documents remote; report_issue local)"] if mcp else []),
            "     limits " + ", ".join(f"{k}={v}" for k, v in trace["limits"].items()), bar]
     for m in trace["messages"]:
         role = m["role"]
@@ -582,7 +681,8 @@ def render_trace(trace: dict, text_chars: int | None = 240) -> str:
                 out.append("  (no tool calls: this is the final answer)")
         elif role == "tool":
             rec = recs.get(m["tool_call_id"], {})
-            out += ["", f"  TOOL {rec.get('name', '?')} -> {rec.get('status', '?')} ({rec.get('ms', 0)} ms)"]
+            via = {"mcp": " via MCP", "blocked by the agent": " (not sent)"}.get(rec.get("via"), "")
+            out += ["", f"  TOOL {rec.get('name', '?')}{via} -> {rec.get('status', '?')} ({rec.get('ms', 0)} ms)"]
             out += ["    " + line for line in _tool_result_lines(rec, text_chars)] if rec else ["    " + _clip(m["content"], 300)]
     out += ["", bar, f"STOP: {trace['stop']}  |  status: {trace['status']}", bar]
     return "\n".join(out)
@@ -621,6 +721,10 @@ def main() -> int:
     ap.add_argument("--confirm", choices=("ask", "yes", "no"), default="ask",
                     help="side effects: ask a person in the terminal (default), or a scripted yes/no for tests")
     ap.add_argument("--read-only", action="store_true", help="do not offer side-effect tools at all")
+    ap.add_argument("--tools-via", choices=TOOLS_VIA, default="local",
+                    help="local: tools.py in this process; mcp: search/list on mcp_server.py over stdio")
+    ap.add_argument("--role", default=None, help="with --tools-via mcp: the client's role, public (default) or "
+                                                 "staff; sets WILTON_MCP_ROLE for the server")
     ap.add_argument("--chat", action="store_true", help="a dialogue: keep asking for the next message")
     ap.add_argument("--json", action="store_true", help="print the whole trace")
     ap.add_argument("--trace", action="store_true", help="print the whole run step by step: LLM text, tool calls, "
@@ -641,7 +745,11 @@ def main() -> int:
     if not args.question and not args.chat:
         ap.error("give a question, --chat, or --replay a saved trace")
 
-    tools.warm_up()            # load the index before the clock starts
+    if args.tools_via == "mcp":
+        import mcp_client
+        mcp_client.shared(args.role)     # start the server and list its tools before the clock starts
+    else:
+        tools.warm_up()        # load the index before the clock starts
     limits = {k: getattr(args, k) for k in LIMITS}
     confirm = ask_person if args.confirm == "ask" else scripted(args.confirm == "yes")
     history: list[dict] = []
@@ -656,7 +764,7 @@ def main() -> int:
                 break
         trace = run_agent(question, args.prompt, args.tools, args.model, limits, on_step=show_step,
                           faults=args.faults, tool_timeout=args.tool_timeout, confirm=confirm,
-                          read_only=args.read_only, history=history)
+                          read_only=args.read_only, history=history, tools_via=args.tools_via, role=args.role)
         path = save_trace(trace)
         if args.trace:
             print(render_trace(trace, chars))
