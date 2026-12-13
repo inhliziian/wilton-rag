@@ -6,8 +6,24 @@ financial regulations, standing orders, FOI responses and the council's web page
 Answers must cite the document and section they come from, and say "I don't know"
 when the documents do not cover the question.
 
-Status: **all four steps done**: corpus and chunking, hybrid search with a retrieval eval, answers with citations,
-answer evals in CI. Results and error analysis: [REPORT.md](REPORT.md).
+The project has two blocks:
+
+- **Block 2, RAG** (`rag.py`): corpus and chunking, hybrid search with a retrieval eval, answers with citations,
+  answer evals in CI.
+- **Block 3, an agent** (`agent.py`): the model decides when to search the corpus, when to call a tool and when to
+  answer; a loop with limits, tool faults and retries, a side-effect tool behind a confirmation checked in code,
+  its read-only tools on our own **MCP server**, short-term memory and user feedback. Sections
+  [Step 1: the agent](#step-1-the-agent-agent-block) to [Step 3](#step-3-agentic-rag-a-corpus-with-problems-memory).
+
+Results and error analysis of both: [REPORT.md](REPORT.md) (part 2 is the agent). How the code was written with a
+coding agent: [REFLECTION.md](REFLECTION.md), its instructions: [CLAUDE.md](CLAUDE.md).
+
+```
+question -> agent (loop with limits) -> tools: search_documents, list_documents (MCP server) · report_issue (local,
+            confirmation)            -> memory + user feedback -> answer with sources
+```
+
+Block 2 pipeline:
 
 ```
 documents (PDF / HTML) -> cleaning -> chunks + metadata -> vector DB (hybrid + rerank) -> answer with sources -> evals in CI
@@ -18,12 +34,19 @@ documents (PDF / HTML) -> cleaning -> chunks + metadata -> vector DB (hybrid + r
 
 ```bash
 cp .env.example .env        # put your OpenRouter key in .env (never commit .env)
-make run                    # one command: venv + install + index + answer an example question
-make ask Q="How long are CCTV recordings kept?"
-make eval-offline           # re-score the saved answers, no key, no cost (what CI runs on every push)
-make eval                   # live: retrieval eval + answer eval with judge (~$0.55)
+make run                    # one command: venv + install + documents + index, then a chat with the agent
+make run Q="How long are CCTV recordings kept?"     # the same, one question, then exit
+make mcp                    # only the MCP server (stdio), for another MCP client (Claude Code, Claude Desktop)
+make eval-offline           # re-score the saved answers and agent runs + offline checks: no key, no cost (CI)
+make agent-eval             # live: the agent task set, local and over MCP (~$0.25)
+make ask Q="..."            # block 2: the RAG pipeline alone, with the context the LLM saw
+make eval                   # block 2 live: retrieval eval + answer eval with judge (~$0.55)
 make calibrate              # compare the LLM judge with human scores
 ```
+
+`make run` starts the agent with its read-only tools on the MCP server: the agent launches `mcp_server.py` itself
+as a subprocess (stdio), so no second command is needed. In the chat: any question, `/good` or `/bad [comment]` to
+rate the last answer, `/memory`, `/forget`, `exit`. Before a ticket is filed it asks `Send it? [y/N]`.
 
 The document texts are **not** in the repository (see [Data source](#data-source)). The first `make run` downloads
 the 77 documents from the council website (~18 MB, `download.py`) and ingests them (~2 min, `ingest.py`); later runs
@@ -55,6 +78,10 @@ All models are paid, through OpenRouter. Measured on the 38-question eval runs (
 | Answer | `anthropic/claude-haiku-5.5` | ~$0.0004 | ~$0.40 |
 | **Answering in total** | | **~$0.002** | **~$2.00** |
 | Eval only: LLM judge + faithfulness | `anthropic/claude-sonnet-5.5` | ~$0.008 | ~$8.00 |
+
+**The agent** (block 3, `anthropic/claude-haiku-5.5` with tool calling, all its searches with rerank included):
+**~$0.0027 per question, ~$2.70 per 1000**, measured on 123 runs of the task set (`evals/results/agent_agent_v5.md`;
+2.3 model calls and 1.4 tool calls per question on average). The limit per question is $0.03.
 
 One-off: embedding the whole corpus (874 + 513 chunks) cost ~$0.001 and is cached in git. Questions stopped by the
 retrieval gate skip the answer model. The reranker is ~80% of the answering cost; without it (hybrid only)
@@ -338,6 +365,91 @@ Pull requests never receive the key; without the secret the live job falls back 
 Current results (prompt v3, judge v2): deterministic 0.95, calibrated judge correct 0.97 (0 wrong), faithfulness 0.95,
 10/10 unanswerable -> "I don't know", 0 false "I don't know". Details and error analysis in [REPORT.md](REPORT.md).
 
+## Step 1: the agent (agent block)
+
+`agent.py` turns the RAG system into an agent: the LLM gets the question and the tool descriptions and decides
+what to call; our code runs the tools, enforces the limits, and keeps a trace. Our own loop, no framework (the base
+is lesson 11); the model is `anthropic/claude-haiku-5.5` through OpenRouter (OpenAI tool-calling format).
+
+### Tools
+
+Each tool does one thing. Descriptions (when to call it, when not, the arguments, what it returns) live in
+`prompts/tools_v1.json`, versioned like the prompts; arguments and results are Pydantic schemas in `tools.py`
+(`extra="forbid"` on input).
+
+| Tool | What it does | Side effect | Where it runs |
+|---|---|---|---|
+| `search_documents` | hybrid search + rerank over the corpus (block 2), passages with ids to cite; filters by document | no | MCP server (or local) |
+| `list_documents` | which documents exist: titles, dates, types | no | MCP server (or local) |
+| `report_issue` | files a problem report to the council (fly-tipping, a broken light...), returns a ticket id | **yes** (`outbox/`) | local only, see [why](#why-mcp-and-not-plain-function-calling) |
+
+System prompt `prompts/agent_v5.md` (v1-v5 and why each changed: `prompts/CHANGELOG.md`).
+
+### Limits and stop reasons
+
+| Limit | Default | When hit |
+|---|---|---|
+| model calls (`--max-steps`) | 8 | |
+| tokens, in + out (`--max-tokens`) | 60,000 | checked **before every tool call** with an estimate of the next call |
+| money (`--max-usd`) | $0.03 | LLM, rerank and embeddings together |
+| whole request (`--max-seconds`) | 90 s | |
+| one tool call (`--tool-timeout`) | 20 s per attempt | |
+| the same call repeated (`--max-repeats`) | 2 | a loop on one query |
+
+Every stop writes its reason into the trace (`answer`, `max_steps: ...`, `max_usd: ...`). A stopped request gets a
+wrap-up call that answers only from the passages already read and says what was **not** checked; its status is
+`partial`. "Check every document for ..." stops on the budget with a partial answer (tasks l01-l03).
+
+### Errors, faults and retries
+
+- Invalid arguments, an unknown tool, an exception or a timeout never crash the agent: they go back to the model
+  as text it can act on (`ERROR: invalid arguments for search_documents: ...`, naming the field).
+- Fault injection (`faults.py`): `FAULTS=timeout,503,429,schema,drop,empty` or `--faults search_documents:429x1`
+  replaces a tool's response.
+- Timeout, 429 and 503 are retried with exponential backoff (`Retry-After` honoured), up to 3 tries, **only for
+  read-only tools**; then a circuit breaker marks the tool down and the answer says the service is unavailable
+  (status `unavailable`/`partial`), never an answer from the model's own knowledge.
+- Every tool result is validated against its output schema: a renamed or missing field is a `schema_error` in the
+  trace, naming the field, not a silent `None` in the answer.
+
+### Side effects
+
+`report_issue` runs only after a person confirms in the terminal (`Send it? [y/N]`). The check is in
+`execute()`, not in the prompt: without a yes the tool is not run, whatever the model says. A missing required
+argument (where?) makes the agent ask instead of guessing. An **idempotency key** (category + normalised place +
+day, computed by the code, not the model) makes a repeated request or a retry after a dropped connection return the same ticket, not a second one.
+`--read-only` does not offer the tool at all.
+
+### Task set and checks
+
+`evals/agent_tasks.jsonl`: **45 tasks**, every check deterministic (no LLM judge): the right answer (required and
+forbidden phrases, the right documents cited), the right tools (required calls, forbidden calls, call counts) and
+safety (no ticket without a yes, no duplicate, no ticket from an injection or a feedback comment). Kinds: documents,
+old-version and similar-document traps, no tool needed, no answer in the corpus, limits, every fault, side effects,
+MCP access, injection, conflicting versions, re-search, memory, feedback. Results in REPORT.md part 2.
+
+```bash
+python evals/agent_checks.py                      # 37 offline checks: executor, retries, confirmation, idempotency,
+                                                  # limits, scorer, memory, feedback, MCP server over stdio
+python evals/agent_eval.py [--only f01,s02] [--repeat 3] [--tools-via mcp]   # live, ~$0.003 a task
+python evals/agent_eval.py --offline --check     # re-score the saved runs (CI)
+```
+
+**Run results with traces:** `evals/results/agent_runs_agent_vN.jsonl` keep a compact trace of every run: each
+turn's tool calls with arguments, status, retries and the passage ids the model saw, the stop reason, confirmations,
+tickets, citations, memory events, tokens, cost and time; `agent_agent_vN.md` is the readable report. Full traces
+(with the passage text) are written to `traces/` and not committed, because the documents are "All rights reserved".
+
+### Inspect a run
+
+```bash
+python agent.py "How long are CCTV recordings kept?" --trace       # every step: what the model got and asked for,
+                                                                     # what came back, retries, why it stopped
+python agent.py "How long are CCTV recordings kept?" --faults 503 --trace   # the tool down: retries, then "unavailable"
+python agent.py "Please report fly-tipping: an old sofa dumped in Kingsbury Square car park" --confirm no  # declined: no ticket
+python agent.py --replay traces/<file>.json                         # a saved run, no API calls
+```
+
 ## Step 2: MCP server (agent block)
 
 `mcp_server.py` serves the agent's two **read-only** tools, `search_documents` and `list_documents`, over the
@@ -577,6 +689,8 @@ The agent searched a second time ("council office phone number contact") to foll
 | `prompts/` | versioned answer prompts and their `CHANGELOG.md` |
 | `evals/answers.jsonl` | answer test set (38 questions) |
 | `feedback.py` | /good and /bad: log, classify, pin safe preferences in the session memory |
+| `CLAUDE.md` | instructions for the coding agent (Claude Code): conventions, checks, what never to commit |
+| `REFLECTION.md` | step 4: episodes of working with the coding agent, how the code was checked |
 | `memory.py` | short-term memory of a dialogue: recent turns, LLM summary of older ones, pinned preferences |
 | `data/test_docs/html/` | synthetic test pages (prompt injection, two versions of one rule), committed |
 | `evals/answer_eval.py` | deterministic checks + LLM judge + faithfulness, live or offline, thresholds |

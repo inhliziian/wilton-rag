@@ -44,6 +44,7 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 | P34 | 3c | A pinned preference that needed a lookup (the phone number) was not followed | ✅ |
 | P35 | 3d | Memory kept only the answer text: the agent doubted its own ticket, and re-cited sources were flagged | ✅ |
 | P36 | 3d | Confirmation asked in the chat again (P20 back over MCP, 2 of 6 runs) | 🔓 |
+| P37 | 4 | README had no section on the agent; `make run` started the block 2 RAG, not the agent | ✅ |
 
 ---
 
@@ -536,3 +537,20 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
   would be tuning to these tasks. A stronger fix belongs in code (e.g. a UI confirmation card the model cannot
   replace), not in more prompt words.
 
+## P37. The README did not describe the agent, and `make run` did not start it (4)
+
+- **Found by:** the check against the full assignment before handing it in (the owner asked "have we done
+  everything?").
+- **Problem:** the README had sections for steps 2 and 3 of the agent block but none for step 1: what the agent is,
+  its tools, the limits, faults, confirmation, idempotency, the task set, how to run it. Its intro still described
+  only block 2. `make run` ran `rag.py`, so the "one command" started the old pipeline, not the agent. The agent's
+  cost per 1000 questions was not given, and it was not said where the run results with traces are.
+- **Fix:** README: block 3 in the intro, a "Step 1: the agent" section, the agent's cost (~$2.70 per 1000), where the
+  compact traces of the eval runs are and why full traces are not committed. Makefile: `make run` is a chat with the
+  agent over MCP (it starts the server itself), `make run Q="..."` one question, `make mcp` the server alone,
+  `make agent-eval`, and `make eval-offline` also runs the agent checks and re-scores. The test documents are a
+  dependency of the chunks, so a change to them rebuilds the index.
+- **Checked:** `make run` from the current checkout rebuilt the index and opened the chat; `make eval-offline` all
+  thresholds met, 37/37 checks; the README examples were run (the declined report: no ticket).
+- **Lesson:** each part was documented as it was built, but nobody re-read the README as a whole against the
+  assignment's list of what must be in it. Do that before the deadline, not after.

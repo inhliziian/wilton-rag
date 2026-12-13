@@ -26,3 +26,6 @@ outbox/
 
 # user feedback: ratings with the answers they rate (answers quote the council's documents)
 feedback/
+
+# a local export of chunks (document text): never published
+financial-regulations-chunks.json
