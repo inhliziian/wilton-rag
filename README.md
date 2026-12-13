@@ -497,7 +497,7 @@ injected instructions; layer 3 relies on the person reading what they confirm.
 
 | | |
 |---|---|
-| **What is kept** | per finished turn, the user's message and the agent's final answer, word for word; tool calls and document passages are dropped when the turn ends (they stay in the trace file, and the agent can search again) |
+| **What is kept** | per finished turn, the user's message and the agent's final answer, word for word, plus one line per action ("report_issue: created ticket WTC-0001 ...") and the ids and titles of the sources it cited (P35); tool calls and document passages are dropped when the turn ends (they stay in the trace file, and the agent can search again) |
 | **What the next turn gets** | pinned preferences (3c) and the summary in the system prompt, marked as memory and not a source; then the recent turns as chat messages |
 | **When it is summarised** | after a turn, if the kept turns exceed the budget (`--memory-tokens`, default 2,000): every turn but the last 2 is merged by the LLM into one summary (at most ~250 tokens, rewritten each time, not appended) and deleted. The summary keeps what the user said and wants and what is still open; it leaves out quotes and any instructions found in the dialogue |
 | **When it is deleted** | the summarised turns at once; everything at the end of the session (nothing is written to disk except the gitignored traces); on request, `/forget` (all), `/forget dialogue`, `/forget prefs`. `/memory` shows what is remembered |

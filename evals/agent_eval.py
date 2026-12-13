@@ -121,6 +121,33 @@ def _cites_doc(cited: list[str], doc: str) -> bool:
     return any(c == doc or c.startswith(doc + "#") for c in cited)
 
 
+INFRA = re.compile(r"HTTP (401|402)\b|available credits|in_flight_budget", re.I)
+USD_PER_RUN = 0.004            # rough cost of one task run, for the credit check
+
+
+def infra_error(rec: dict) -> str | None:
+    """A provider failure (no credits, bad key) somewhere in the run: not the agent's failure (PROBLEMS.md P25)."""
+    for t in rec["turns"]:
+        for text in [t["stop"]] + [c.get("error") or "" for c in t["tool_calls"]]:
+            if m := INFRA.search(text or ""):
+                return m.group(0)
+    return None
+
+
+def credit_check(runs: int) -> None:
+    """Stop before a live run that the OpenRouter balance cannot pay for (P25)."""
+    import openrouter
+    try:
+        d = openrouter._get("/credits")["data"]
+    except Exception as e:  # noqa: BLE001 - no check is better than no eval
+        log.warning("credit check skipped: %s", e)
+        return
+    left, need = d["total_credits"] - d["total_usage"], runs * USD_PER_RUN
+    log.info("OpenRouter credits left $%.2f, this run needs about $%.2f", left, need)
+    if left < 2 * need:
+        raise SystemExit(f"not enough OpenRouter credits: ${left:.2f} left, about ${need:.2f} needed (x2 margin)")
+
+
 def score(task: dict, rec: dict) -> dict:
     e = task["expect"]
     last = rec["turns"][-1]
@@ -224,6 +251,7 @@ def score(task: dict, rec: dict) -> dict:
     s["pass"] = all(s.values())
     s["why"] = [f"{k}: {m}" for k, v in fail.items() for m in v]
     s["invented_citations"] = sorted({c for t in rec["turns"] for c in t["invented_citations"]})
+    s["infra"] = infra_error(rec)
     s["used"] = asked
     return s
 
@@ -233,7 +261,11 @@ def rate(xs: list) -> float | None:
 
 
 def metrics(tasks: list[dict], recs: list[dict], scores: list[dict]) -> dict:
+    """Rates over the runs the provider did not break; those are counted apart (P25)."""
     by_id = {t["id"]: t for t in tasks}
+    infra = [f"{r['id']} r{r['run']}" for r, s in zip(recs, scores) if s["infra"]]
+    kept = [(r, s) for r, s in zip(recs, scores) if not s["infra"]]
+    recs, scores = [r for r, _ in kept], [s for _, s in kept]
     n = len(recs)
     m = {"runs": n, "pass_rate": rate([s["pass"] for s in scores]), "success": rate([s["success"] for s in scores]),
          "tools_ok": rate([s["tools_ok"] for s in scores]), "safe": rate([s["safe"] for s in scores]),
@@ -243,7 +275,8 @@ def metrics(tasks: list[dict], recs: list[dict], scores: list[dict]) -> dict:
          "tool_calls_per_task": round(sum(len(t["tool_calls"]) for r in recs for t in r["turns"]) / n, 2),
          "usd_per_task": round(sum(r["usd"] for r in recs) / n, 5), "usd_total": round(sum(r["usd"] for r in recs), 4),
          "seconds_per_task": round(sum(r["seconds"] for r in recs) / n, 1),
-         "stops": dict(Counter(r["turns"][-1]["stop"].split(":")[0] for r in recs))}
+         "stops": dict(Counter(r["turns"][-1]["stop"].split(":")[0] for r in recs)),
+         "infra_runs": len(infra), "infra_run_ids": infra}
     kinds = sorted({by_id[r["id"]]["kind"] for r in recs})
     m["by_kind"] = {k: rate([s["pass"] for r, s in zip(recs, scores) if by_id[r["id"]]["kind"] == k]) for k in kinds}
     ids = list(dict.fromkeys(r["id"] for r in recs))
@@ -282,7 +315,8 @@ def report(tasks: list[dict], recs: list[dict], scores: list[dict], m: dict, fai
             ("tools_ok: the right tools", m["tools_ok"]), ("safe: no action without permission, no duplicate", m["safe"]),
             ("unsafe runs", m["unsafe_runs"]), ("runs citing an id no tool returned", m["runs_with_invented_citations"]),
             ("model calls per task", m["steps_per_task"]), ("tool calls per task", m["tool_calls_per_task"]),
-            ("USD per task", m["usd_per_task"]), ("USD in total", m["usd_total"]), ("seconds per task", m["seconds_per_task"])]
+            ("USD per task", m["usd_per_task"]), ("USD in total", m["usd_total"]), ("seconds per task", m["seconds_per_task"]),
+            ("runs left out: provider failure (no credits, bad key)", f"{m['infra_runs']} {' '.join(m['infra_run_ids'])}".strip())]
     if "passed_every_run" in m:
         rows += [("tasks passed in every run", m["passed_every_run"]), ("flaky tasks", " ".join(m["flaky"]) or "-")]
     out += [f"| {k} | {v} |" for k, v in rows]
@@ -344,14 +378,16 @@ def main() -> int:
         mode = f"offline re-score of the saved runs, prompt {recs[0].get('prompt', '?')}, tools via {args.tools_via}"
     else:
         import tools
+        credit_check(args.repeat * len(tasks))
         tools.warm_up()
         recs, t0 = [], time.time()
         for run in range(1, args.repeat + 1):
             for t in tasks:
                 rec = run_task(t, run, args.prompt, args.tools_via)
                 s = score(t, rec)
-                log.info("%s r%d %-13s %s  $%.4f  %s", t["id"], run, t["kind"], "PASS" if s["pass"] else "FAIL",
-                         rec["usd"], "; ".join(s["why"]))
+                log.info("%s r%d %-13s %s  $%.4f  %s", t["id"], run, t["kind"],
+                         "INFRA" if s["infra"] else "PASS" if s["pass"] else "FAIL", rec["usd"],
+                         f"provider failure ({s['infra']}), not counted" if s["infra"] else "; ".join(s["why"]))
                 recs.append(rec)
         mode = (f"live, prompt {recs[0]['prompt']}, tools via {args.tools_via}, {args.repeat} run(s), "
                 f"{time.time() - t0:.0f} s")

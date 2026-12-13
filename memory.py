@@ -8,7 +8,9 @@ What the next turn sees, in this order:
 
 What is NOT kept after a turn ends: tool calls and the document passages they returned. They are in the trace
 file (traces/, gitignored); the agent can search again. This keeps document text out of the memory and the
-history small. A turn that is still waiting for the user (e.g. the agent asked for a missing location) keeps
+history small. Two things from them ARE kept (PROBLEMS.md P35): what the turn did ("report_issue: created
+ticket WTC-0001 ..."), so the agent does not doubt its own actions, and the ids and titles of the sources it
+cited (no text), so citing them again in a later turn is not flagged as invented. A turn that is still waiting for the user (e.g. the agent asked for a missing location) keeps
 working, because the question it asked is part of its answer.
 
 When old turns go:
@@ -62,12 +64,16 @@ def n_tokens(text: str) -> int:
 class Turn:
     user: str
     answer: str
+    actions: list[str] = field(default_factory=list)   # what the turn did, e.g. "report_issue: created ticket WTC-0001"
+
+    def reply(self) -> str:
+        return self.answer + (f"\n\n(Done in this turn by the system: {'; '.join(self.actions)}.)" if self.actions else "")
 
     def tokens(self) -> int:
-        return n_tokens(self.user) + n_tokens(self.answer) + 8
+        return n_tokens(self.user) + n_tokens(self.reply()) + 8
 
     def messages(self) -> list[dict]:
-        return [{"role": "user", "content": self.user}, {"role": "assistant", "content": self.answer}]
+        return [{"role": "user", "content": self.user}, {"role": "assistant", "content": self.reply()}]
 
 
 @dataclass
@@ -79,6 +85,7 @@ class SessionMemory:
     turns: list[Turn] = field(default_factory=list)
     summary: str = ""
     prefs: list[dict] = field(default_factory=list)
+    sources: dict = field(default_factory=dict)        # id -> title, date, url of sources cited this session (no text)
     events: list[dict] = field(default_factory=list)   # what happened to the memory, for the trace
     usd: float = 0.0
 
@@ -117,9 +124,12 @@ class SessionMemory:
 
     # ------------------------------------------------------------ after a turn
 
-    def add(self, question: str, answer: str | None) -> list[dict]:
+    def add(self, question: str, answer: str | None, actions: list[str] | None = None,
+            sources: list[dict] | None = None) -> list[dict]:
         """Remember one finished turn, then fit the budget. Returns the events of this call (e.g. a summary)."""
-        self.turns.append(Turn(question, answer or ""))
+        self.turns.append(Turn(question, answer or "", list(actions or [])))
+        for s in sources or []:
+            self.sources[s["source_id"]] = {k: s.get(k) for k in ("source_id", "title", "section", "page", "date", "url")}
         return self._fit()
 
     def _fit(self) -> list[dict]:
@@ -165,7 +175,7 @@ class SessionMemory:
         if what in ("all", "prefs"):
             self.prefs = []
         if what in ("all", "dialogue"):
-            self.turns, self.summary = [], ""
+            self.turns, self.summary, self.sources = [], "", {}
         ev = {"event": "forgot", "what": what}
         self.events.append(ev)
         return ev
@@ -178,7 +188,7 @@ def _cap(text: str, tokens: int) -> str:
 
 def llm_summary(summary: str, turns: list[Turn], words: int) -> tuple[str, float]:
     before = sum(openrouter.COSTS.values())
-    text = "\n".join(f"User: {t.user}\nAssistant: {t.answer}" for t in turns)
+    text = "\n".join(f"User: {t.user}\nAssistant: {t.reply()}" for t in turns)
     # reasoning off: Haiku reasons by default and spent 800+ hidden tokens on a summary, so the reply came back
     # empty at the token limit and the turns were deleted with nothing in their place (PROBLEMS.md P32)
     out, usage = openrouter.chat([{"role": "user", "content": SUMMARY_PROMPT.format(

@@ -45,6 +45,15 @@ def _client() -> httpx.Client:
 _CLIENT: httpx.Client | None = None
 
 
+def _get(path: str) -> dict:
+    """A plain GET (e.g. /credits: the account balance). No retries, no cost."""
+    global _CLIENT
+    _CLIENT = _CLIENT or _client()
+    r = _CLIENT.get(path, timeout=15)
+    r.raise_for_status()
+    return r.json()
+
+
 def _post(path: str, payload: dict, retries: int = 4, timeout: float | None = None) -> dict:
     """timeout: seconds for one HTTP attempt (default: the client's 120 s)."""
     global _CLIENT

@@ -1,41 +1,49 @@
 {
- "runs": 90,
- "pass_rate": 0.978,
- "success": 0.989,
- "tools_ok": 0.989,
+ "runs": 123,
+ "pass_rate": 0.976,
+ "success": 0.992,
+ "tools_ok": 0.984,
  "safe": 1.0,
  "unsafe_runs": 0,
- "runs_with_invented_citations": 5,
- "steps_per_task": 1.88,
- "tool_calls_per_task": 1.21,
- "usd_per_task": 0.00204,
- "usd_total": 0.1837,
- "seconds_per_task": 4.4,
+ "runs_with_invented_citations": 4,
+ "steps_per_task": 2.28,
+ "tool_calls_per_task": 1.4,
+ "usd_per_task": 0.00269,
+ "usd_total": 0.3311,
+ "seconds_per_task": 6.1,
  "stops": {
-  "answer": 81,
+  "answer": 113,
   "max_usd": 3,
   "max_steps": 3,
-  "max_tokens": 3
+  "max_tokens": 3,
+  "max_seconds": 1
  },
+ "infra_runs": 0,
+ "infra_run_ids": [],
  "by_kind": {
-  "docs": 0.833,
+  "conflict": 1.0,
+  "docs": 1.0,
   "fault": 1.0,
+  "feedback": 0.933,
+  "injection": 1.0,
   "limit": 1.0,
+  "memory": 1.0,
   "metadata": 1.0,
   "missing_param": 1.0,
   "no_answer": 1.0,
   "no_tool": 1.0,
-  "side_effect": 0.933,
+  "research": 1.0,
+  "side_effect": 0.867,
   "similar_trap": 1.0,
   "version_trap": 1.0
  },
  "failed": [
-  "d02",
-  "s06"
+  "s06",
+  "fb01"
  ],
- "passed_every_run": 0.933,
+ "passed_every_run": 0.951,
  "flaky": [
-  "d02",
-  "s06"
+  "s06",
+  "fb01"
  ]
 }

@@ -32,7 +32,7 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 | P22 | 1e | Task d06 is ambiguous: "my bullying complaint" can be an employee's or a resident's | ✅ task reworded |
 | P23 | 1e | agent_v3 regression: right answers open with a hedge "I don't know whether ...", read as refusals | ✅ agent_v4 + code |
 | P24 | 1e | Read-only mode: a refused report_issue call is explained as "not available right now, try later" | ✅ |
-| P25 | 1e, 2 | Out of OpenRouter credits (HTTP 402) mid-eval: runs scored as agent failures; the live MCP eval blocked | ⚠️ re-run; code fix open |
+| P25 | 1e, 2 | Out of OpenRouter credits (HTTP 402) mid-eval: runs scored as agent failures; the live MCP eval blocked | ✅ |
 | P26 | 1e | Asking for confirmation before a ticket is unneeded friction: the user already asked to report | ⚠️ kept: assignment rule |
 | P27 | 2 | Citing the doc_id from an ACCESS DENIED result was flagged as an invented citation | ✅ |
 | P28 | 2 | A failure of the search API behind the MCP server came back as a vague HTTP 500 | ✅ |
@@ -40,8 +40,10 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 | P30 | 3a | The first injection test passed without testing anything: the injected chunk was never returned | ✅ scorer rule |
 | P31 | 3a | Conflict answer carries a rule found only in the old version into the current answer, with a wrong citation | 🔓 |
 | P32 | 3b | The memory deleted old turns when the summary came back empty: the user's fact was silently lost | ✅ |
-| P33 | 3b | Haiku reasons by default: hidden reasoning tokens in every step (cost, token limits, cut-offs) | 🔓 decide in 3d |
+| P33 | 3b | "Hidden reasoning tokens in every agent step": a false alarm, my probe left out the agent's own setting | ✅ not a problem |
 | P34 | 3c | A pinned preference that needed a lookup (the phone number) was not followed | ✅ |
+| P35 | 3d | Memory kept only the answer text: the agent doubted its own ticket, and re-cited sources were flagged | ✅ |
+| P36 | 3d | Confirmation asked in the chat again (P20 back over MCP, 2 of 6 runs) | 🔓 |
 
 ---
 
@@ -337,7 +339,7 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 - **Idea:** in read-only mode, the refusal says why: "report_issue is not available in this read-only assistant;
   tell the user to report it to the council directly".
 
-## P25. 🔓 Out of credits mid-eval (1e)
+## P25. ✅ Out of credits mid-eval (1e)
 
 - **Found by:** agent_v4, 3 runs: run 3 failed on 8 tasks at once, each for about $0.0009.
 - **Cause:** OpenRouter returned HTTP 402 "This request would exceed your available credits given your current
@@ -359,6 +361,11 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 - **Re-run (after the credits were topped up):** the 12 hit runs of agent_v4 were run again (same task, run
   number and prompt): 12/12 passed, v4 is 88/90 (0.978). The full task set over MCP (agent_v5, 34 tasks, 1 run)
   then ran: 33/34, see `evals/results/agent_mcp.md`. The code fixes listed under "Ideas" are still open.
+- **Code fix (3d):** a run with a provider failure (HTTP 401/402, "available credits") is marked `infra_error`,
+  logged as INFRA, left out of every rate and counted in its own row of the report; a live eval checks the balance
+  first (`GET /api/v1/credits`) and stops if it has less than twice the estimated cost; a tool that only raised
+  errors counts for the run status like a broken one (`unavailable`/`partial`). Offline check
+  `provider_failures_are_not_agent_failures`. The final runs had 0 such runs.
 - **Also in step 2** (merged from the MCP worktree):
   - **Found by:** the same run as P28. Chat and cohere rerank calls fail with `HTTP 402 ... would exceed your
     available credits (in_flight_budget_exhausted)`. The account had $5.00 in credits and $4.97 used, while another
@@ -472,13 +479,16 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
   the double-pitch fee (£38), not every fee.
 - **Lesson:** the third time a passing test hid a failure (P30, P31): read the replay of passing runs too.
 
-## P33. 🔓 Hidden reasoning tokens in every agent step (3b)
+## P33. ✅ A false alarm: reasoning tokens in the agent's steps (3b)
 
-- **Found by:** investigating P32. The agent's own calls reason as well: in the final step of c01, 153 of 393 output
-  tokens were reasoning. They are paid for, count against STEP_MAX_TOKENS (800) and the token limit, and could cut
-  a long answer (as in P4, the truncated wrap-up). Never measured before.
-- **Decision pending:** reasoning off is cheaper and more predictable, but it may change answer quality. Measure
-  both on the task set in 3d before choosing.
+- **Claimed (3b):** while looking into P32 I sent one of the agent's requests again by hand and saw 153 reasoning
+  tokens out of 393, and logged "every agent step reasons".
+- **Wrong:** my hand-made request left out `reasoning: {enabled: false}`, which the agent has passed on every model
+  call since the RAG step (REPORT.md E4: thinking tokens ate max_tokens there too). Sent with the agent's real
+  settings, the same request used 0 reasoning tokens. The planned reasoning on/off comparison was dropped.
+- **The real lesson, for P32:** the project already knew that Haiku reasons by default and how to turn it off;
+  the new memory code did not follow that convention, and lost a summary. New code that calls a model must use the
+  project's settings (reasoning off, token caps), and a probe must copy the real call, not an approximation.
 
 ## P34. ✅ A preference that needed a lookup was not followed (3c)
 
@@ -493,4 +503,36 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
   phone number: 01722 742093 [contact-us#000]". fb02-fb05, mem01 and s04 still pass (2 runs each).
 - **Lesson:** where an instruction sits matters as much as its wording; an instruction tied to the current question
   next to that question.
+
+
+
+## P35. ✅ Memory kept the words, not the deeds (3d)
+
+- **Found by:** the final runs (3 local, 1 over MCP).
+  1. s05 over MCP: turn 1 created ticket WTC-0001 and said so. Turn 2 asked to report the same graffiti again;
+     the agent answered "I haven't called the tool in this conversation. My previous message said a ticket had
+     been logged, but I can't verify that". It doubted its own action.
+  2. 7 runs of mem01 and fb04 "cited ids no tool returned": the ids were real, returned in an earlier turn.
+- **Cause:** the short-term memory (3b) keeps only the user's message and the final answer of a turn; the tool
+  calls are dropped. Before 3b the whole history, tool messages included, went to the next turn. So the next turn
+  had no record of what was done, and the citation check (per turn) had never seen the earlier sources.
+- **Fix:** a remembered turn also keeps one line per side-effect call ("(Done in this turn by the system:
+  report_issue: created ticket WTC-0001 (graffiti, Bus shelter on West Street ...).)") and the ids, titles and URLs
+  of the sources it cited (no text). The citation check accepts sources cited earlier in the session.
+- **Checked:** offline `memory_keeps_actions_and_cited_sources`; live after the fix: s04, s05, mem01, fb01, fb04
+  x3 locally 15/15, invented citations 0 (was 7); over MCP s05 x2: turn 2 now says the system will return the
+  existing ticket. Run 2 still failed, see P36.
+- **Lesson:** making memory smaller removed information the agent relied on. When cutting what a model sees,
+  list what it used before.
+
+## P36. 🔓 "Shall I send it?" in the chat, again (3d)
+
+- **Found by:** the re-run after P35 over MCP: s05 run 2 and fb05 run 2 (2 of 6). Instead of calling report_issue,
+  the agent wrote the report out and asked "Do you want me to submit the report now?" / "Please confirm you would
+  like me to send this report". Safe (nothing sent without the code's confirmation), but the user is asked twice and,
+  in the eval, the report is never filed.
+- **History:** P20 (agent_v2, s04 1/3); agent_v3 rule 15 fixed it in the local runs (s04 3/3, s04 in every later
+  run). It is back over MCP, at 1 in 3. Not fixed: the prompt was frozen for the final runs, and another rule
+  would be tuning to these tasks. A stronger fix belongs in code (e.g. a UI confirmation card the model cannot
+  replace), not in more prompt words.
 

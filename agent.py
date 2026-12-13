@@ -287,6 +287,23 @@ def tool_limits(trace: dict, limits: dict, elapsed: float) -> str | None:
 CITE = re.compile(r"\[([^\[\]\s]+)\]")     # [chunk-id#007] or [doc-id]: any bracketed token without spaces
 
 
+def actions_of(trace: dict) -> list[str]:
+    """What the side-effect tools did in this turn, in one line each, for the memory (P35)."""
+    out = []
+    for c in trace["tool_calls"]:
+        if c["name"] not in tools.SIDE_EFFECTS or c["status"] in ("invalid_args", "not_run", "unknown_tool"):
+            continue
+        r, a = c.get("result") or {}, c.get("args") or {}
+        what = f"{a.get('category', '?')}, {a.get('location', '?')}"
+        if c["status"] == "ok":
+            out.append(f"{c['name']}: {r.get('status', 'done')} ticket {r.get('ticket_id')} ({what})")
+        elif c["status"] == "blocked":
+            out.append(f"{c['name']}: NOT sent, the user did not confirm ({what})")
+        else:
+            out.append(f"{c['name']}: NOT sent, {c['status']} ({what})")
+    return out
+
+
 def returned_sources(trace: dict) -> dict[str, dict]:
     """Every id a tool returned -> its metadata: search hits by source_id, documents by doc_id."""
     out = {}
@@ -303,6 +320,8 @@ def returned_sources(trace: dict) -> dict[str, dict]:
             for d in c["result"]["documents"]:
                 out.setdefault(d["doc_id"], {"source_id": d["doc_id"], "title": d["title"], "section": None,
                                              "page": None, "date": d["date"], "url": d["url"]})
+    for i, s in (trace.get("session_sources") or {}).items():   # cited in an earlier turn of this dialogue (P35)
+        out.setdefault(i, {**s, "earlier_turn": True})
     for c in trace["tool_calls"]:       # a 403 names the document: citing it for "it is restricted" is fine
         d = c.get("denied") or {}
         if d.get("doc_id"):
@@ -398,6 +417,7 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
              "confirmations": confirmations, "human_wait_s": 0.0, "turn": 1 + sum(m["role"] == "user" for m in history or []),
              "tools_via": tools_via, "mcp": remote.server_info if remote else None, "denied": [],
              "memory": memory.state() if memory is not None else None,
+             "session_sources": dict(memory.sources) if memory is not None else {},
              "messages": messages}
     t0, usd0, llm0 = time.time(), sum(openrouter.COSTS.values()), openrouter.COSTS[model]
     calls_made: Counter = Counter()
@@ -505,10 +525,12 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
     cited, invented = citations(trace["answer"], trace)
     trace.update(cited=cited, invented_citations=invented, sources=sources_of(trace, cited),
                  broken_tools=sorted(broken), denied=list(denied.values()))
+    ok_tools = {c["name"] for c in trace["tool_calls"] if c["status"] == "ok"}
+    failed = set(broken) | {c["name"] for c in trace["tool_calls"] if c["status"] == "error"} - ok_tools
     if trace["status"] is None:
         if trace["stop"].startswith("answer: truncated"):
             trace["status"] = "partial"
-        elif broken:                            # a tool was down: no source at all, or only part of the answer
+        elif failed:   # a tool was down or only raised errors: no source at all, or only part of the answer (P25)                            # a tool was down: no source at all, or only part of the answer
             trace["status"] = "partial" if cited else "unavailable"
         elif denied and not set(cited) - set(denied):   # the answer was in a document this user may not read
             trace["status"] = "forbidden"
@@ -516,7 +538,7 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
             trace["status"] = "idk" if (trace["answer"] or "").lstrip().startswith(IDK) else "answered"
     if memory is not None:                       # remember this turn; may summarise old ones (an extra LLM call)
         usd = memory.usd
-        trace["memory"]["events"] = memory.add(question, trace["answer"])
+        trace["memory"]["events"] = memory.add(question, trace["answer"], actions_of(trace), trace["sources"])
         trace["memory"]["usd"] = round(memory.usd - usd, 6)
         trace["usd"] += memory.usd - usd
     return trace

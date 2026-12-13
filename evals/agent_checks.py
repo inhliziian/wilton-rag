@@ -515,6 +515,33 @@ def feedback_pins_only_safe_preferences():
     assert len(rows) == 7 and rows[-1]["review"] == "needs review"
 
 
+@check
+def provider_failures_are_not_agent_failures():
+    from agent_eval import infra_error, metrics
+    hit = _rec(stop="model_error: RuntimeError: HTTP 402 {'message': 'would exceed your available credits'}")
+    assert infra_error(hit) and not infra_error(_rec())
+    tasks = [{"id": "t", "kind": "k", "confirm": False, "expect": {"tickets": 0}}]
+    recs = [dict(_rec(), id="t", run=1, steps=1, usd=0.0, seconds=1), dict(hit, id="t", run=2, steps=1, usd=0.0, seconds=1)]
+    m = metrics(tasks, recs, [score(tasks[0], r) for r in recs])
+    assert m["runs"] == 1 and m["infra_runs"] == 1 and m["pass_rate"] == 1.0
+
+
+@check
+def memory_keeps_actions_and_cited_sources():
+    from memory import SessionMemory
+    m = SessionMemory()
+    trace = {"tool_calls": [{"name": "report_issue", "status": "ok", "args": {"category": "graffiti", "location": "West St"},
+                             "result": {"status": "created", "ticket_id": "WTC-0001"}}]}
+    m.add("please report it", "Done, WTC-0001.", agent.actions_of(trace),
+          [{"source_id": "Doc-A#003", "title": "A", "section": None, "page": 1, "date": None, "url": "u"}])
+    assert "created ticket WTC-0001" in m.history()[1]["content"]
+    later = {"tool_calls": [], "session_sources": dict(m.sources)}
+    ok, bad = agent.citations("As I said [Doc-A#003], and [Doc-B#001].", later)
+    assert ok == ["Doc-A#003"] and bad == ["Doc-B#001"]
+    m.forget("dialogue")
+    assert not m.sources
+
+
 def main() -> int:
     failed = 0
     for fn in CHECKS:
