@@ -1,8 +1,14 @@
 # One-command run. Every target uses the project's virtual environment (.venv), created on first use.
-#   make run                  set up, download + ingest the documents, build the index, answer an example question
-#   make ask Q="..."          answer your own question (with the context the LLM saw)
-#   make eval                 live evals: retrieval + answers (API calls, about $0.55)
-#   make eval-offline         re-score the saved answers, no API key and no documents needed
+#   make run                  set up, download + ingest the documents, build the index, then chat with the agent
+#                             (any number of questions; /good, /bad, /memory, /forget, exit). Its search and list
+#                             tools run on the MCP server, which the agent starts itself (stdio)
+#   make run Q="..."          the same, one question, then exit
+#   make mcp                  only the MCP server (stdio), for another client: Claude Code, Claude Desktop, Inspector
+#   make checks               the agent's offline checks (no key, no cost)
+#   make agent-eval           live: the agent task set, local + over MCP (API calls, about $0.25)
+#   make ask Q="..."          the block 2 RAG pipeline (rag.py), with the context the LLM saw
+#   make eval                 live evals of the RAG pipeline: retrieval + answers (about $0.55)
+#   make eval-offline         re-score the saved answers and agent runs + the offline checks; no key, no documents
 #   make calibrate            compare the LLM judge with the human scores
 #   make corpus               download and ingest again from scratch
 #
@@ -11,15 +17,27 @@
 # Embeddings come from the committed cache, so no embedding calls are made unless a document changed.
 
 PY      := .venv/bin/python
-Q       ?= What should a councillor do if someone offers them a gift?
+Q       ?=
+RAG_Q   := $(if $(Q),$(Q),What should a councillor do if someone offers them a gift?)
 
-.PHONY: run ask index chunks eval eval-offline calibrate corpus setup clean
+.PHONY: run mcp checks agent-eval ask index chunks eval eval-offline calibrate corpus setup clean
 
 run: index
-	$(PY) rag.py "$(Q)" --show-context
+	@if [ -n "$(Q)" ]; then $(PY) agent.py "$(Q)" --tools-via mcp; \
+	else $(PY) agent.py --chat --tools-via mcp; fi
+
+mcp: index
+	$(PY) mcp_server.py
+
+checks: setup
+	$(PY) evals/agent_checks.py
+
+agent-eval: index
+	$(PY) evals/agent_eval.py --check
+	$(PY) evals/agent_eval.py --tools-via mcp --check
 
 ask: index
-	$(PY) rag.py "$(Q)" --show-context
+	$(PY) rag.py "$(RAG_Q)" --show-context
 
 setup: .venv/.installed
 
@@ -38,7 +56,7 @@ data/raw/.downloaded: data/sources.json | setup
 # 2. clean, deduplicate, redact and chunk them (writes both chunk sets)
 chunks: data/chunks.jsonl
 
-data/chunks.jsonl: data/raw/.downloaded ingest.py data/pii.json | setup
+data/chunks.jsonl: data/raw/.downloaded ingest.py data/pii.json $(wildcard data/test_docs/html/*.html) | setup
 	$(PY) ingest.py
 
 # 3. vector index from the committed embedding cache
@@ -55,6 +73,9 @@ eval: index
 
 eval-offline: setup
 	$(PY) evals/answer_eval.py --offline --check
+	$(PY) evals/agent_checks.py
+	$(PY) evals/agent_eval.py --offline --check
+	$(PY) evals/agent_eval.py --offline --tools-via mcp --check
 
 calibrate: setup
 	$(PY) evals/calibrate.py

@@ -1,6 +1,7 @@
 # Runs on every push and pull request, including pull requests from forks.
-# No API key and no cost: re-scores the saved answers in evals/results/answers.jsonl with the current
-# test set, checks and thresholds (evals/thresholds.json). Fails the build if a threshold is broken.
+# No API key and no cost: re-scores the saved answers (evals/results/answers.jsonl) and agent runs
+# (evals/results/agent_runs.jsonl) with the current test sets, checks and thresholds, and runs the agent's
+# offline checks (evals/agent_checks.py). Fails the build if a threshold or a check is broken.
 name: evals (offline)
 
 on:
@@ -32,9 +33,29 @@ jobs:
       - name: Answer eval (offline, saved answers) with thresholds
         run: python evals/answer_eval.py --offline --check
 
+      - name: Agent checks (executor, retries, confirmation, idempotency, limits, scorer, MCP server over stdio)
+        run: python evals/agent_checks.py
+
+      - name: Agent eval (offline, saved runs) with thresholds
+        run: python evals/agent_eval.py --offline --check
+
+      - name: Agent eval over MCP (offline, saved runs) with thresholds
+        run: |
+          if [ -f evals/results/agent_mcp_runs.jsonl ]; then
+            python evals/agent_eval.py --tools-via mcp --offline --check
+          else
+            echo "no saved MCP runs yet (python evals/agent_eval.py --tools-via mcp): skipped"
+          fi
+
       - name: Report in the job summary
         if: always()
         run: |
           if [ -f evals/results/answers.md ]; then
             sed -n '1,/^## Per question/p' evals/results/answers.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f evals/results/agent.md ]; then
+            sed -n '1,/^## Per task/p' evals/results/agent.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f evals/results/agent_mcp.md ]; then
+            sed -n '1,/^## Per task/p' evals/results/agent_mcp.md >> "$GITHUB_STEP_SUMMARY"
           fi

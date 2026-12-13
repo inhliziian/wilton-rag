@@ -1,17 +1,31 @@
 # raw corpus is downloaded by download.py (see data/sources.json, data/manifest.json)
-data/raw/
+data/raw
 
 .env
-.venv/
+.venv
 __pycache__/
 *.pyc
 .DS_Store
 
 # vector DB is rebuilt from data/index/cache by index.py
-data/index/chroma/
+data/index/chroma
 # Document texts are not published (the council's site says "All rights reserved"):
 # download.py + ingest.py rebuild them locally and in CI.
-data/processed/
+data/processed
 data/chunks.jsonl
 data/chunks_fixed.jsonl
 data/raw/.downloaded
+
+# agent traces: tool results contain document text
+traces/
+# tickets written by the demo report_issue tool
+outbox/
+
+# Claude Code worktrees of parallel agents (each a full checkout)
+.claude/worktrees
+
+# user feedback: ratings with the answers they rate (answers quote the council's documents)
+feedback/
+
+# a local export of chunks (document text): never published
+financial-regulations-chunks.json

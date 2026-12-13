@@ -1,0 +1,20 @@
+{
+  "_note": "Access groups of the MCP server (mcp_server.py), version 1. Read by the server only: the model never sees this file. A document not listed under a group belongs to 'public'. Never edit after results were made with it: copy to mcp_access_v2.json and set WILTON_MCP_ACCESS=v2. See README, Step 2.",
+  "default_role": "public",
+  "roles": {
+    "public": ["public"],
+    "staff": ["public", "staff"]
+  },
+  "groups": {
+    "staff": {
+      "why": "Internal HR rules for council employees (terms of employment, pay, sickness absence, discipline, grievance). Residents and councillors do not need them to use council services; a request from a resident goes to the Town Clerk.",
+      "ask": "the Town Clerk at the council offices",
+      "documents": [
+        {
+          "doc_id": "People-Policy-Staff-Handbook-APPROVED-October-2026",
+          "names": ["staff handbook", "people policy", "employee handbook"]
+        }
+      ]
+    }
+  }
+}

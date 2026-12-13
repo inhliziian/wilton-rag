@@ -5,6 +5,8 @@ Usage:
     python ingest.py -v         # DEBUG log (headings, removed lines, per-chunk info)
 
 Inputs:  data/manifest.json (written by download.py), data/raw/{pdf,html}/
+         data/test_docs/html/*.html: synthetic test documents written for this project (step 3: a prompt
+         injection and two dated versions of one rule); marked synthetic=true; skip with --no-test-docs
 Outputs: data/processed/docs.jsonl     one clean document per line (text + metadata)
          data/chunks.jsonl             structure-aware chunks (what gets indexed)
          data/chunks_fixed.jsonl       fixed-size baseline chunks (for comparison only)
@@ -42,6 +44,7 @@ CHUNKS_OUT = DATA / "chunks.jsonl"
 CHUNKS_FIXED_OUT = DATA / "chunks_fixed.jsonl"
 MANIFEST_OUT = DATA / "ingest_manifest.json"
 PII_CONFIG = DATA / "pii.json"
+TEST_DOCS = DATA / "test_docs" / "html"
 
 PIPELINE_VERSION = "ingest-v1"
 MAX_TOKENS = 450          # upper bound per chunk (see README: chunking strategy)
@@ -83,6 +86,7 @@ class Doc:
     duplicate_of: str | None = None
     superseded_by: str | None = None
     supersedes: list[str] = field(default_factory=list)
+    synthetic: bool = False   # a test document written for this project, not a council document
 
     @property
     def doc_id(self) -> str:
@@ -884,7 +888,8 @@ def chunk_quality(chunks: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 
 def process(entry: dict) -> Doc:
-    d = Doc(file=entry["file"], url=entry["url"], format=entry["format"], file_sha256=entry["sha256"])
+    d = Doc(file=entry["file"], url=entry["url"], format=entry["format"], file_sha256=entry["sha256"],
+            synthetic=entry.get("synthetic", False))
     path = DATA / entry["file"]
     stats: Counter = Counter()
 
@@ -933,11 +938,19 @@ def process(entry: dict) -> Doc:
     return d
 
 
+def test_doc_entries() -> list[dict]:
+    """The synthetic test documents, as manifest entries. Committed (we wrote them), unlike the council's files."""
+    return [{"file": str(f.relative_to(DATA)), "url": f"test://wilton-rag/{f.name}", "format": "html",
+             "sha256": hashlib.sha256(f.read_bytes()).hexdigest(), "synthetic": True}
+            for f in sorted(TEST_DOCS.glob("*.html"))]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--only", metavar="TEXT",
                     help="process only files whose name contains TEXT, print chunks, write nothing")
     ap.add_argument("-v", "--verbose", action="store_true", help="debug log: headings, dropped lines, chunks")
+    ap.add_argument("--no-test-docs", action="store_true", help="leave out the synthetic test documents")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
@@ -946,6 +959,8 @@ def main() -> int:
         log.error("no %s - run `python download.py` first", MANIFEST_IN.relative_to(ROOT))
         return 1
     entries = json.loads(MANIFEST_IN.read_text())["documents"]
+    if not args.no_test_docs:
+        entries += test_doc_entries()
     if args.only:
         entries = [e for e in entries if args.only.lower() in e["file"].lower()]
         log.info("--only %r: %d file(s), dry run (no files written)", args.only, len(entries))
@@ -985,7 +1000,7 @@ def main() -> int:
             "doc_id": d.doc_id, "title": d.title, "source_url": d.url, "file": d.file,
             "format": d.format, "doc_type": d.doc_type, "date": d.date, "version": d.version,
             "doc_sha256": d.content_sha256, "is_current": d.superseded_by is None,
-            "superseded_by": d.superseded_by, "pipeline": PIPELINE_VERSION,
+            "superseded_by": d.superseded_by, "synthetic": d.synthetic, "pipeline": PIPELINE_VERSION,
         }
         chunks = chunk_structured(d)
         for n, c in enumerate(chunks):
@@ -1044,6 +1059,7 @@ def main() -> int:
                        "doc_type": d.doc_type, "date": d.date, "date_source": d.date_source,
                        "version": d.version, "status": d.status, "duplicate_of": d.duplicate_of,
                        "superseded_by": d.superseded_by, "supersedes": d.supersedes,
+                       "synthetic": d.synthetic,
                        "file_sha256": d.file_sha256, "content_sha256": d.content_sha256,
                        "stats": d.stats} for d in docs],
     }
