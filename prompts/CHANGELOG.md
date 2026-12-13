@@ -108,6 +108,15 @@ rarely about sums, so it did not fit the domain.
 
 `prompts/agent_v1.md`: the system prompt of `agent.py`. Same file format as the answer prompts.
 
+## Memory and feedback notes (step 3, in code)
+
+Not a prompt version: `memory.py` adds text to the agent's prompt at run time.
+- `system_note()`: the summary of earlier turns ("memory, not a source") and the pinned preferences ("the rules
+  above always win"), appended to the system prompt.
+- `turn_note()`: the pinned preferences again, next to the current question, with "look up anything it needs with
+  the tools". Added after the system note alone failed 4/4 runs of fb01 (PROBLEMS.md P34).
+- The summary prompt (`SUMMARY_PROMPT`) and the feedback classifier (`feedback.CLASSIFY`) run with reasoning off.
+
 ## agent_v5 (current)
 
 Step 2: search and list can run on the MCP server (`mcp_server.py`), which refuses a staff-only document to a

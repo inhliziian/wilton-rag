@@ -23,3 +23,6 @@ outbox/
 
 # Claude Code worktrees of parallel agents (each a full checkout)
 .claude/worktrees
+
+# user feedback: ratings with the answers they rate (answers quote the council's documents)
+feedback/

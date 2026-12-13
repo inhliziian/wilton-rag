@@ -11,7 +11,7 @@ Switched on by the FAULTS environment variable (or agent.py --faults). Off when 
     FAULTS=503x1                     only the first call fails, the next ones work (tests the retry)
     FAULTS=search_documents:503x2,list_documents:schema     several faults, comma separated
 
-Each item is [tool:]kind[xN]: kind is timeout, 429, 503, schema or drop; xN = only the first N calls fail.
+Each item is [tool:]kind[xN]: kind is timeout, 429, 503, schema, drop or empty; xN = only the first N calls fail.
 The counters are per Injector, and the agent makes a new Injector for every question.
 
 The wrapper replaces what the tool returns. It does not change the tool, the executor or the agent: they
@@ -26,7 +26,7 @@ import re
 import time
 from dataclasses import dataclass
 
-KINDS = ("timeout", "429", "503", "schema", "drop")
+KINDS = ("timeout", "429", "503", "schema", "drop", "empty")
 HANG_SECONDS = 60          # a "timeout" fault sleeps this long; the agent gives up much earlier
 
 
@@ -50,7 +50,7 @@ class Fault:
         return (self.tool in (None, tool)) and (self.times is None or self.used < self.times)
 
 
-ITEM = re.compile(r"^(?:(?P<tool>[a-z_]+):)?(?P<kind>timeout|429|503|schema|drop)(?:x(?P<times>\d+))?$")
+ITEM = re.compile(r"^(?:(?P<tool>[a-z_]+):)?(?P<kind>timeout|429|503|schema|drop|empty)(?:x(?P<times>\d+))?$")
 
 
 def parse(spec: str | None) -> list[Fault]:
@@ -61,6 +61,15 @@ def parse(spec: str | None) -> list[Fault]:
             raise ValueError(f"bad fault {item!r}: expected [tool:]kind[xN], kind one of {', '.join(KINDS)}")
         faults.append(Fault(m["kind"], m["tool"], int(m["times"]) if m["times"] else None))
     return faults
+
+
+def empty_result(tool: str, result: dict) -> dict:
+    """The same response format with no hits, as if the query matched nothing (step 3: search again)."""
+    if tool == "search_documents":
+        return {**result, "results": [], "note": "No passages matched this query."}
+    if tool == "list_documents":
+        return {**result, "total": 0, "documents": []}
+    return result
 
 
 def break_schema(tool: str, result: dict) -> dict:
@@ -101,6 +110,8 @@ class Injector:
             if fault.kind == "drop":
                 fn(args)                       # the server did the work ...
                 raise ConnectionResetError("connection dropped before the response arrived")   # ... the answer is lost
+            if fault.kind == "empty":           # a valid answer with nothing in it: the agent should try again
+                return empty_result(tool, fn(args))
             if fault.kind in ("429", "503"):
                 raise ToolHTTPError(int(fault.kind), retry_after=1.0 if fault.kind == "429" else None)
             return break_schema(tool, fn(args))

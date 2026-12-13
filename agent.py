@@ -343,7 +343,7 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
               model: str = DEFAULT_LLM, limits: dict | None = None, on_step=None, faults: str | None = None,
               tool_timeout: float = TOOL_TIMEOUT, confirm=None, read_only: bool = False,
               history: list[dict] | None = None, tools_via: str = "local", role: str | None = None,
-              mcp=None) -> dict:
+              mcp=None, memory=None) -> dict:
     """One user turn.
 
     faults:   a FAULTS spec (faults.py); None = the FAULTS environment variable.
@@ -355,6 +355,8 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
               list_tools; tools_version then only covers the local report_issue).
     role:     the MCP client's role (public | staff), set by whoever starts the agent, never by the model.
     mcp:      an open mcp_client.McpTools to use; None = one shared connection per role (mcp_client.shared).
+    memory:   a memory.SessionMemory: replaces history; its summary and pinned preferences go to the system prompt,
+              and this turn is added to it at the end (which may summarise old turns: trace["memory"]["events"]).
     """
     if tools_via not in TOOLS_VIA:
         raise ValueError(f"tools_via must be one of {TOOLS_VIA}")
@@ -372,8 +374,11 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
         specs = [by_name[n] for n in names]
     else:
         specs = tools.tool_specs(tools.load_descriptions(tools_version), names)
+    if memory is not None:
+        history, system = memory.history(), system + memory.system_note()
     messages = [{"role": "system", "content": system}, *(history or []),
-                {"role": "user", "content": user.replace("{question}", question)}]
+                {"role": "user", "content": user.replace("{question}", question)
+                 + (memory.turn_note() if memory is not None else "")}]
     confirmations: list[dict] = []
 
     def guard(name: str, args: dict, key: str | None) -> str | None:
@@ -392,6 +397,7 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
              "faults": injector.describe() or None, "broken_tools": [], "read_only": read_only,
              "confirmations": confirmations, "human_wait_s": 0.0, "turn": 1 + sum(m["role"] == "user" for m in history or []),
              "tools_via": tools_via, "mcp": remote.server_info if remote else None, "denied": [],
+             "memory": memory.state() if memory is not None else None,
              "messages": messages}
     t0, usd0, llm0 = time.time(), sum(openrouter.COSTS.values()), openrouter.COSTS[model]
     calls_made: Counter = Counter()
@@ -508,6 +514,11 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
             trace["status"] = "forbidden"
         else:
             trace["status"] = "idk" if (trace["answer"] or "").lstrip().startswith(IDK) else "answered"
+    if memory is not None:                       # remember this turn; may summarise old ones (an extra LLM call)
+        usd = memory.usd
+        trace["memory"]["events"] = memory.add(question, trace["answer"])
+        trace["memory"]["usd"] = round(memory.usd - usd, 6)
+        trace["usd"] += memory.usd - usd
     return trace
 
 
@@ -596,6 +607,8 @@ def render(trace: dict) -> str:
     out.append(f"\n[{trace['status']}] stop: {trace['stop']} | {len(trace['steps'])} model calls | tools: {tools_used} | "
                f"{trace['tokens_in'] + trace['tokens_out']} tokens | ${trace['usd']:.4f} "
                f"(LLM ${trace['usd_llm']:.4f}) | {trace['seconds']} s"
+               + "".join(f"\nmemory: {ev['turns']} old turn(s) summarised (${ev['usd']:.4f})"
+                         for ev in (trace.get("memory") or {}).get("events") or [] if ev["event"] == "summarised")
                + (f"\nfaults injected: {trace['faults']} | broken tools: {', '.join(trace['broken_tools']) or 'none'}"
                   if trace.get("faults") or trace.get("broken_tools") else "")
                + "".join(f"\nconfirmation: {c['tool']} -> {'APPROVED' if c['approved'] else 'DECLINED'} by the person"
@@ -649,6 +662,22 @@ def _tool_result_lines(rec: dict, text_chars: int | None) -> list[str]:
     return out
 
 
+def memory_lines(mem: dict) -> list[str]:
+    out = [f"     memory: {mem['turns_kept']} earlier turn(s) word for word ({mem['turn_tokens']} of {mem['budget']} tokens)"
+           + (f", summary {mem['summary_tokens']} tokens" if mem.get("summary") else ", no summary")
+           + (f", {len(mem['prefs'])} pinned preference(s)" if mem.get("prefs") else "")]
+    out += [f"       preference: {p}" for p in mem.get("prefs") or []]
+    if mem.get("summary"):
+        out += ["       summary: " + line for line in mem["summary"].splitlines()]
+    for ev in mem.get("events") or []:
+        if ev["event"] == "summarised":
+            out.append(f"     after this turn: {ev['turns']} old turn(s) ({ev['tokens_removed']} tokens) summarised and "
+                       f"deleted; summary {ev['summary_tokens_before']} -> {ev['summary_tokens']} tokens, ${ev['usd']:.4f}")
+        else:
+            out.append(f"     after this turn: {ev}")
+    return out
+
+
 def render_trace(trace: dict, text_chars: int | None = 240) -> str:
     """The whole run as a readable conversation: what the LLM was given, what it asked for, what came back."""
     recs = {r["id"]: r for r in trace["tool_calls"] if r.get("id")}
@@ -659,7 +688,8 @@ def render_trace(trace: dict, text_chars: int | None = 240) -> str:
            + (f" | faults {trace['faults']}" if trace.get("faults") else ""),
            *([f"     tools via MCP: server {mcp['name']} {mcp['version']} over stdio, client role '{mcp['role']}' "
               "(search_documents, list_documents remote; report_issue local)"] if mcp else []),
-           "     limits " + ", ".join(f"{k}={v}" for k, v in trace["limits"].items()), bar]
+           "     limits " + ", ".join(f"{k}={v}" for k, v in trace["limits"].items()),
+           *(memory_lines(trace["memory"]) if trace.get("memory") else []), bar]
     for m in trace["messages"]:
         role = m["role"]
         if role == "system":
@@ -725,7 +755,11 @@ def main() -> int:
                     help="local: tools.py in this process; mcp: search/list on mcp_server.py over stdio")
     ap.add_argument("--role", default=None, help="with --tools-via mcp: the client's role, public (default) or "
                                                  "staff; sets WILTON_MCP_ROLE for the server")
-    ap.add_argument("--chat", action="store_true", help="a dialogue: keep asking for the next message")
+    ap.add_argument("--chat", action="store_true", help="a dialogue: keep asking for the next message "
+                    "(/good or /bad [comment] rates the last answer; /memory shows what is remembered, "
+                    "/forget [prefs|dialogue] clears it)")
+    ap.add_argument("--memory-tokens", type=int, default=None, help="token budget of the turns kept word for word "
+                    "in --chat (default memory.MAX_TOKENS); older turns are summarised")
     ap.add_argument("--json", action="store_true", help="print the whole trace")
     ap.add_argument("--trace", action="store_true", help="print the whole run step by step: LLM text, tool calls, "
                                                          "arguments, returned passages, retries, stop reason")
@@ -752,7 +786,9 @@ def main() -> int:
         tools.warm_up()        # load the index before the clock starts
     limits = {k: getattr(args, k) for k in LIMITS}
     confirm = ask_person if args.confirm == "ask" else scripted(args.confirm == "yes")
-    history: list[dict] = []
+    from memory import MAX_TOKENS, SessionMemory
+    mem = SessionMemory(max_tokens=args.memory_tokens or MAX_TOKENS) if args.chat else None
+    last = None                          # the last trace, for /good and /bad
     question = args.question
     while True:
         if question is None:
@@ -762,18 +798,37 @@ def main() -> int:
                 break
             if not question or question.lower() in ("exit", "quit", "q"):
                 break
+            if question.startswith("/memory"):
+                print("\n".join(memory_lines(mem.state())))
+                question = None
+                continue
+            if question.startswith(("/good", "/bad")):
+                import feedback
+                rating, _, comment = question[1:].partition(" ")
+                if last is None:
+                    print("There is no answer to rate yet.")
+                else:
+                    res = feedback.apply(rating, comment.strip(), last, memory=mem)
+                    print(feedback.describe(res) + (f"  [{res['kind']}, ${res['usd']:.4f}]" if comment else ""))
+                question = None
+                continue
+            if question.startswith("/forget"):
+                what = (question.split() + ["all"])[1]
+                print(mem.forget(what if what in ("prefs", "dialogue") else "all"))
+                question = None
+                continue
         trace = run_agent(question, args.prompt, args.tools, args.model, limits, on_step=show_step,
                           faults=args.faults, tool_timeout=args.tool_timeout, confirm=confirm,
-                          read_only=args.read_only, history=history, tools_via=args.tools_via, role=args.role)
+                          read_only=args.read_only, tools_via=args.tools_via, role=args.role, memory=mem)
         path = save_trace(trace)
+        trace["trace_file"], last = str(path.relative_to(ROOT)), trace
         if args.trace:
             print(render_trace(trace, chars))
         print(json.dumps(trace, indent=1, ensure_ascii=False, default=str) if args.json else render(trace))
         print(f"\ntrace: {path.relative_to(ROOT)}", file=sys.stderr)
         if not args.chat:
             break
-        history = trace["messages"][1:]      # the next turn continues this dialogue (without the system prompt)
-        question = None
+        question = None                       # the memory carries the dialogue to the next turn
     return 0
 
 
