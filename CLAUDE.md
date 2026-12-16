@@ -25,7 +25,8 @@ owner's messages; this file puts them in the repository.
   files except the saved eval answers already committed. `traces/`, `outbox/`, `feedback/`, `data/raw/`,
   `data/processed/`, `data/chunks*.jsonl` and the Chroma index are gitignored; keep them so.
   `financial-regulations-chunks.json` at the root contains document text: it is gitignored, never add it.
-- Secrets (`.env`). Use `git add -A . ':!financial-regulations-chunks.json'` or name the files.
+- Secrets (`.env`). Use `git add -A . ':!financial-regulations-chunks.json'` or name the files. Never print `.env`
+  or a diff of it, even to check an edit: compare without output (P41: a `diff` put the OpenRouter key in a session).
 
 ## Code conventions
 
@@ -57,6 +58,9 @@ owner's messages; this file puts them in the repository.
   **whole** set, several runs (a change aimed at two tasks broke a third twice: P19, P23). Save the results of a
   version as `evals/results/agent_agent_vN.*` before the next.
 - `python evals/agent_eval.py --offline --check`: what CI runs on every push (`.github/workflows/evals-offline.yml`).
+- `python -m pytest` (`make test`): the API and the async agent (block 4), offline: the model is replaced through
+  `dependency_overrides` or a scripted client, Redis is fakeredis, and a fixture fails any network connection. Add a
+  test with every API rule, and check that it can fail (P42: two tests could not).
 - **Read the replay of passing runs too.** Three tests passed while the behaviour was wrong (P30: the injection was
   never read; P31: an old rule presented as current; P32: a memory that had lost the fact). An injection test must
   check the model actually saw the injection (`requires_seen`).

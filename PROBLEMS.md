@@ -45,6 +45,11 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 | P35 | 3d | Memory kept only the answer text: the agent doubted its own ticket, and re-cited sources were flagged | ✅ |
 | P36 | 3d | Confirmation asked in the chat again (P20 back over MCP, 2 of 6 runs) | 🔓 |
 | P37 | 4 | README had no section on the agent; `make run` started the block 2 RAG, not the agent | ✅ |
+| P38 | B4 1a | Cost per question read from a process-wide counter: wrong as soon as two questions run at once | ✅ |
+| P39 | B4 1d | 3 of 20 concurrent questions refused with "retry after midnight" while $0.41 of $0.50 was unspent | ✅ |
+| P40 | B4 1e | Graceful shutdown set to 20 s, but Docker kills the container after 10 s | ✅ |
+| P41 | B4 1f | `make api-key` appended to the last line of a `.env` without a final newline (and the check printed the key) | ⚠️ rotate the key |
+| P42 | B4 1c-1d | Two deliberate bugs passed the first API tests (partial answers cached; budget race never raced) | ✅ tests fixed |
 
 ---
 
@@ -554,3 +559,78 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
   thresholds met, 37/37 checks; the README examples were run (the declined report: no ticket).
 - **Lesson:** each part was documented as it was built, but nobody re-read the README as a whole against the
   assignment's list of what must be in it. Do that before the deadline, not after.
+
+
+## P38. The cost of one question came from a counter for the whole process (B4 1a)
+
+- **Found by:** reading the agent before wrapping it in the API (design review, before any API code ran).
+- **Problem:** `trace["usd"]` was `sum(openrouter.COSTS) - sum at the start`, a counter for the whole process. In
+  the CLI one question runs at a time, so it was right. In the API twenty run at once: each question's cost would
+  include the others' calls, and the daily budget per key would be charged for other clients' questions.
+  `memory.llm_summary` measured its cost the same way.
+- **Fix:** `openrouter.track()`, a ledger per run in a context variable. Every recorded cost goes to the process
+  counter and to every open ledger; the tool's worker thread (`call_with_timeout`, `asyncio.to_thread`) copies the
+  context, so rerank and embedding costs reach the right question. `run_agent`, `arun_agent` and the memory summary
+  each open one.
+- **Checked:** `tests/test_async_agent.py::test_each_question_pays_only_its_own_costs`: 20 concurrent runs, each
+  trace exactly 2 model calls + 1 rerank; the process total is 20 times that. Mutation: without the context copy in
+  `call_with_timeout` the test fails.
+
+## P39. A 429 said "retry after midnight" while the budget was only reserved (B4 1d)
+
+- **Found by:** the live load check, 20 different questions sent at once through Docker.
+- **Problem:** 17 answered and 3 got 429 `budget_exhausted` with `Retry-After` = seconds to UTC midnight (~1.5 h),
+  while `/v1/usage` showed $0.09 of $0.50 spent. The rest was *reserved*: each running question holds its $0.03
+  limit until it ends. Refusing the 18th concurrent question is the point of the reservation, but the answer was
+  wrong: the money came back within seconds, not at midnight.
+- **Fix:** reserved money is counted separately (`reserved:<client>:<day>`). A refusal while reservations hold the
+  budget is 429 `budget_busy` with `Retry-After: 10`; only a budget that is really spent is `budget_exhausted` until
+  midnight. `/v1/usage` shows `usd_spent` and `usd_reserved`, and the log line of every refused request names its
+  error.
+- **Checked:** `test_a_429_says_whether_the_budget_is_spent_or_only_reserved`: two running questions hold $0.06 of
+  $0.06, a third gets `budget_busy` / 10 s; after they finish nothing is reserved and the third is answered.
+- **Accepted limit:** one key can run about 16 questions at once (0.50 / 0.03). A crash leaves the reservations of
+  the questions it killed counted until the day ends (on the safe side).
+
+## P40. The graceful shutdown was longer than Docker waits (B4 1e)
+
+- **Found by:** checking the README's restart claim live: a 4-question job, then `docker compose restart api`.
+- **Problem:** uvicorn was started with `--timeout-graceful-shutdown 20`: wait up to 20 s for running requests and
+  jobs, then cancel them, so a cancelled job can mark itself `interrupted`. But `docker compose restart` sends
+  SIGKILL after 10 s. The process was killed first; the job was marked only by the startup check of the new
+  process. The README described a shutdown path that never ran.
+- **Fix:** 8 s, inside Docker's 10 s. README describes both paths (orderly stop: the job marks itself; crash: the
+  next start marks it).
+- **Checked:** live, the same test again: "Cancel 1 running task(s), timeout graceful shutdown exceeded" in the
+  log, the job `interrupted 3 / 4`, `/health` `interrupted_jobs_at_startup: 0` (nothing was left for the startup
+  check). The crash path was checked live with `docker compose kill -s SIGKILL api` (job `interrupted`, startup
+  count 1) and in `test_jobs_unfinished_at_a_restart_are_marked_interrupted`.
+
+## P41. `make api-key` broke a `.env` without a final newline (B4 1f)
+
+- **Found by:** my check after running it on the owner's `.env`: compare every line except `API_KEYS` with a copy.
+- **Problem:** the owner's `.env` had no newline at the end. `echo "API_KEYS=..." >> .env` glued the new key onto
+  the `OPENROUTER_API_KEY` line, which broke both. Worse, the check printed the differing lines (a `diff`), so the
+  OpenRouter key appeared in the coding agent's session output.
+- **Fix:** the target adds a newline first if the file does not end with one; `.env` was restored from the copy and
+  checked (`OPENROUTER_API_KEY` intact, one `API_KEYS` line, every other line unchanged). Checks on secret files
+  compare without printing (`[ "$(...)" = "$(...)" ]`), never with `diff`.
+- **Checked:** both paths on scratch copies: a fresh `.env` from `.env.example` (`sed` replaces the empty line),
+  and a file without a final newline; a second run says "already has API_KEYS".
+- **Open:** the OpenRouter key was shown in a session transcript. Rotating it (openrouter.ai/keys) is the safe
+  step; it is the owner's call.
+
+## P42. Two deliberate bugs passed the first API tests (B4 1c-1d)
+
+- **Found by:** a mutation check: 10 bugs put into the code one at a time, the tests run after each.
+- **Problem:** 8 were caught. Missed: (1) partial answers stored in the cache: every test case of a partial answer
+  also had a stop reason other than `answer`, so the second guard hid the first. The real combination exists (a
+  tool failed, the agent answered from what it got: `partial` with stop `answer`). (2) The budget check after
+  `INCRBYFLOAT` removed: the concurrency test never raced, because fakeredis answers without yielding to the event
+  loop, so each request read and reserved in one go. The first fix (a delay *before* the read) still did not race.
+- **Fix:** a `partial` + `answer` case; a Redis stand-in whose `GET` reply is delayed after the read, so 20
+  concurrent reservations all see "nothing spent" (as over a real socket).
+- **Checked:** all 10 bugs now fail at least one test.
+- **Lesson:** a test that never failed has not shown it can. An in-memory stand-in removes exactly the timing a race
+  test needs.
+

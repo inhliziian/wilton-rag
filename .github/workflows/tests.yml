@@ -1,0 +1,54 @@
+# Runs on every push and pull request. No API key, no Redis server, no documents, no network in the tests:
+# the model is replaced through FastAPI's dependency_overrides (tests/conftest.py FakeAgent) or a scripted
+# client, Redis is fakeredis, the search index is a stand-in, and a guard fails any test that opens a connection.
+# The second job builds the Docker image and checks that it starts the API code.
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -r requirements-dev.txt
+
+      # The one download, before the tests: tiktoken's tokenizer file (the agent counts tokens with it).
+      - name: Tokenizer
+        run: python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+
+      - name: Tests (API, async agent, async client, no blocking calls in coroutines)
+        run: python -m pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compose file is valid
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+
+      - name: Build the image
+        run: docker build -t wilton-api .
+
+      - name: The image has the API and no secrets or document texts
+        run: |
+          docker run --rm --entrypoint python wilton-api -c "import api.app; api.app.create_app(); print('api imports ok')"
+          docker run --rm --entrypoint sh wilton-api -c 'test ! -e .env && test ! -e data/chunks.jsonl && test ! -e data/raw && echo "no .env, no document text"'

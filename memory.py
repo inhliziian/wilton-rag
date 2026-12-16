@@ -187,15 +187,14 @@ def _cap(text: str, tokens: int) -> str:
 
 
 def llm_summary(summary: str, turns: list[Turn], words: int) -> tuple[str, float]:
-    before = sum(openrouter.COSTS.values())
     text = "\n".join(f"User: {t.user}\nAssistant: {t.reply()}" for t in turns)
     # reasoning off: Haiku reasons by default and spent 800+ hidden tokens on a summary, so the reply came back
     # empty at the token limit and the turns were deleted with nothing in their place (PROBLEMS.md P32)
-    out, usage = openrouter.chat([{"role": "user", "content": SUMMARY_PROMPT.format(
-        words=words, summary=summary or "(empty)", turns=text)}], SUMMARY_MODEL, max_tokens=600, temperature=0,
-        reasoning={"enabled": False})
-    usd = sum(openrouter.COSTS.values()) - before
-    return ("" if usage.get("finish_reason") == "length" else (out or "")), usd
+    with openrouter.track() as cost:          # this call only, even with other questions running (the API)
+        out, usage = openrouter.chat([{"role": "user", "content": SUMMARY_PROMPT.format(
+            words=words, summary=summary or "(empty)", turns=text)}], SUMMARY_MODEL, max_tokens=600, temperature=0,
+            reasoning={"enabled": False})
+    return ("" if usage.get("finish_reason") == "length" else (out or "")), cost.usd
 
 
 if __name__ == "__main__":       # a quick look: python memory.py

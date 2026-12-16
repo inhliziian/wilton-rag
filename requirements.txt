@@ -9,3 +9,7 @@ chromadb==1.5.9
 rank_bm25==0.2.2
 pydantic==2.14.4
 mcp==2.3.0
+# API (block 4)
+fastapi==0.168.1
+uvicorn==0.58.0
+redis==8.2.1

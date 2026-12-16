@@ -1,0 +1,21 @@
+# secrets
+.env
+# document texts (the council's site is "All rights reserved"): downloaded at the first start instead
+data/raw
+data/processed
+data/chunks.jsonl
+data/chunks_fixed.jsonl
+data/index/chroma
+financial-regulations-chunks.json
+traces
+outbox
+feedback
+# local tooling
+.venv
+.git
+.github
+.claude
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.DS_Store

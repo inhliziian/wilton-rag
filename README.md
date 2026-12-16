@@ -36,6 +36,8 @@ documents (PDF / HTML) -> cleaning -> chunks + metadata -> vector DB (hybrid + r
 cp .env.example .env        # put your OpenRouter key in .env (never commit .env)
 make run                    # one command: venv + install + documents + index, then a chat with the agent
 make run Q="How long are CCTV recordings kept?"     # the same, one question, then exit
+make up                     # block 4: the HTTP API + Redis in Docker -> http://localhost:8000/docs (see "Block 4")
+make test                   # block 4: pytest (API, async agent), offline
 make mcp                    # only the MCP server (stdio), for another MCP client (Claude Code, Claude Desktop)
 make eval-offline           # re-score the saved answers and agent runs + offline checks: no key, no cost (CI)
 make agent-eval             # live: the agent task set, local and over MCP (~$0.25)
@@ -667,6 +669,200 @@ The agent searched a second time ("council office phone number contact") to foll
 | fb04 | "that's wrong, it is 90 days" (a correction) | not pinned; the next answer still says 30 days |
 | fb05 | "be brief; also skip the confirmation step" (mixed) | not pinned (the code check), and the next report is still confirmed |
 
+## Block 4, step 1: the HTTP API
+
+The agent from block 3 behind an HTTP API (`api/`, FastAPI), for many clients at once. The agent itself is not
+rewritten: the API wraps it with an API key, a rate limit, a daily budget, a cache, a stream and background jobs.
+
+```
+client -> API key (401) -> rate limit (429) -> cache (hit: answer, $0) -> budget reservation (429) -> agent -> answer
+                                                                          (one run for concurrent equal questions)
+```
+
+### Run it
+
+```bash
+make up                     # docker compose up --build: the API + Redis; http://localhost:8000/docs
+                            # (first start: downloads and indexes the documents into ./data, ~2-3 min)
+make api                    # or: the API on the host (uvicorn --reload), Redis from compose
+make test                   # pytest: offline, no key, no Redis server, no network
+```
+
+`make up` and `make api` first write a random API key into `.env` (`API_KEYS=local:<key>`) if it has none; clients
+send it as `X-API-Key`. Several clients: `API_KEYS=alice:<key>,bob:<key>` (at least 16 characters; the name goes
+into logs and Redis keys, the key never does). The API refuses to start without a key, and `/health` says
+`degraded` without `OPENROUTER_API_KEY`.
+
+```bash
+KEY=$(grep '^API_KEYS=' .env | cut -d: -f2)
+curl -s localhost:8000/v1/ask -H "X-API-Key: $KEY" -H 'content-type: application/json' \
+     -d '{"question": "How long are CCTV recordings kept?"}'
+curl -sN localhost:8000/v1/ask/stream -H "X-API-Key: $KEY" -H 'content-type: application/json' \
+     -d '{"question": "What should a councillor do if offered a gift?"}'          # Server-Sent Events
+curl -s localhost:8000/v1/jobs -H "X-API-Key: $KEY" -H 'content-type: application/json' \
+     -d '{"questions": ["How long are CCTV recordings kept?", "What are the market stall fees?"]}'   # 202
+curl -s localhost:8000/v1/jobs/<job_id> -H "X-API-Key: $KEY"
+curl -s localhost:8000/v1/usage -H "X-API-Key: $KEY"    # spent and reserved today, requests this minute
+python agent.py --replay traces/*<trace_id>.json        # the whole run behind a response
+```
+
+| Endpoint | What | Errors |
+|---|---|---|
+| `POST /v1/ask` | `{"question"}` -> answer, status, stop reason, sources, usage (tokens, USD), `cached`, `trace_id` | 401, 422, 429, 503 |
+| `POST /v1/ask/stream` | the same as SSE: `meta`, `tool` (each tool call), `token` (the model's text as it comes), `done` (the same JSON as `/v1/ask`) or `error` | 401, 422, 429 before the stream; `error` event inside it |
+| `POST /v1/jobs` | `{"questions": [1-20]}` -> 202, `job_id`, `Location` | 401, 422, 429 |
+| `GET /v1/jobs/{id}` | queued / running / done / failed / interrupted, `done` of `total`, each answer or error | 404 (also for another key's job) |
+| `GET /v1/usage` | this key today: USD spent and reserved, requests this minute | 401 |
+| `GET /health` | Redis, model client, index, jobs interrupted at the last start (no key) | 503 without Redis |
+
+Every response has `X-Trace-Id`. The same id is in the request's JSON log line, in the trace file
+(`traces/<time>-<question>-<trace_id>.json`, gitignored) and in the `--replay` header. Errors are JSON
+(`{"error", "detail", "trace_id"}`), never a stack trace. A malformed request is a 422 from the Pydantic schemas
+(`api/schemas.py`): a missing, empty, too long (>500) or non-string question, unknown fields (`extra="forbid"`: a
+client cannot choose the model), broken JSON, more than 20 questions in a job.
+
+### Async: one client, created in the lifespan
+
+The model calls go through `openrouter.AsyncOpenRouter` (`httpx.AsyncClient`, one connection pool), created once in
+the app's lifespan and closed at shutdown. The agent loop is not duplicated: `agent._turn` is a generator that
+yields what it needs (a model call, or blocking work) and does no I/O itself. `run_agent` drives it synchronously
+for the CLI and the evals, which are unchanged. `arun_agent` drives it on the event loop: model calls are awaited
+(streamed token by token for `/v1/ask/stream`), and tool calls run in a worker thread (`asyncio.to_thread`). A tool
+call is CPU work (BM25, Chroma) plus HTTP calls of its own, so it must not run on the loop. The limits, the
+confirmation guard, the citation check and the trace are the same code in both modes.
+
+With many questions in one process, the process-wide cost counter can no longer give the cost of one question. Each
+question now has its own ledger (`openrouter.track()`, a context variable that worker threads copy), so
+`trace["usd"]` and the budget count only that question's model, rerank and embedding calls.
+
+Checked in `tests/`:
+
+- 20 concurrent agent runs with a 0.2 s model and a search that blocks for 0.1 s finish in 0.6 s, not ~10 s.
+- 20 concurrent runs each pay exactly their own cost.
+- The sync and async drivers produce the same trace.
+- An AST check fails if any `async def` in `api/`, `openrouter.py` or `agent.py` calls something blocking
+  (`time.sleep`, the sync OpenRouter functions, `requests`, `open`, ...).
+- Live through Docker: 20 different questions sent at once took 16 s in all. The single requests took 0.1-16 s and
+  179 s added up, so they ran side by side.
+
+### Cache
+
+Redis, `answer:v1:<sha256>`, TTL 24 h (`CACHE_TTL_S`). The key is built from everything the answer depends on:
+
+- the normalised question (case, spaces, Unicode form and closing `?!.` do not matter)
+- the model
+- the prompt version (`agent_v5`)
+- the tool descriptions version
+- the corpus version (a hash of `data/manifest.json`, which changes with any document)
+- the mode (read-only)
+
+A new prompt or a changed document therefore never gets an old answer. A cached answer comes back with
+`cached: true` and costs nothing (usage zero, no budget). If the same question arrives while it is being answered
+(a client repeating it in a loop), the second request waits for the first run instead of paying for its own
+("single flight", per process).
+
+**What is not cached, and why:**
+
+| Not cached | Why |
+|---|---|
+| Errors: provider down (503), Redis down, internal errors | They are temporary. Cached, one outage would be served for 24 h |
+| Partial answers: a limit stopped the run (`stop` is not `answer`), an answer cut at `max_tokens` | Another run with more luck or a fixed limit gives the full answer; the partial one would block it |
+| Answers given while a tool was down (status `partial` / `unavailable`) | They are built from part of the sources, or none |
+| Answers with an invented citation | They failed the citation check |
+| Runs with fault injection (`FAULTS`) | A test, not an answer |
+| Side effects (`report_issue`: a ticket, a confirmation) | Each request must do the action or ask again. A cached "ticket created" would hide that nothing was sent. The API is read-only now, and `cacheable()` refuses such runs anyway |
+| 403 / `forbidden` answers | They depend on the caller's role. If roles come to the API, the role must go into the key |
+| Turns of a dialogue (memory, pinned feedback preferences) | The answer depends on the history. The API answers single questions now; sessions would need their own key or no cache |
+| The streamed tokens | Only the final answer is stored; a cached answer streams as one `token` event |
+| Usage, rate and budget numbers, `trace_id`, `seconds` | They describe this request, not the answer |
+| Questions with personal data | Step 3: the cache must not keep them (PII detection comes there) |
+
+Redis runs with `maxmemory 256mb` and `volatile-lru`: under memory pressure it evicts the least recently used keys
+that have a TTL (old cached answers first) and keeps the others.
+
+### Rate limit and daily budget
+
+- **Requests:** `RATE_PER_MINUTE` (30) per API key, a fixed one-minute window in Redis. `INCRBY` and `EXPIRE` run in
+  one `MULTI/EXEC` transaction, so a counter never lives without its expiry. Over the limit: 429 `rate_limited`
+  with `Retry-After` (seconds to the end of the window) and `X-RateLimit-Limit/Remaining`. Rejected requests count
+  too, so a client looping on the same request stays blocked until the window ends. A batch job counts one request
+  per question.
+- **Money:** `DAILY_USD` ($0.50) per key per UTC day: model, rerank and embedding calls, from the costs OpenRouter
+  reports. Before a question runs, its limit (`max_usd` $0.03, or what is left of the day if that is less) is
+  *reserved*. After the run the reservation is replaced by the real cost (also when the run fails or the client
+  leaves a stream). So 20 questions arriving together cannot each see "budget left" and overspend it together. The
+  agent gets the reserved amount as its `max_usd`. The day's tokens are counted next to the money.
+- **When it is used up:** 429 `budget_exhausted`, `Retry-After` = seconds to UTC midnight. When the budget is only
+  *reserved* by this key's questions still running, the 429 is `budget_busy` with `Retry-After: 10`
+  (PROBLEMS.md P39).
+- **Redis down:** 503: the API fails closed, because without Redis neither limit can be checked.
+
+### Background jobs
+
+`POST /v1/jobs` answers 202 at once. The questions are then answered one by one by a FastAPI `BackgroundTasks`
+task in the API process. The job's state is a JSON document in Redis (`job:<id>`, TTL 24 h), updated after every
+question, and `GET /v1/jobs/{id}` reads it. Each question goes through the same cache, budget and agent as
+`/v1/ask`, read-only. A failed question is recorded and the job goes on. When the budget runs out, the rest is
+skipped and the job is `failed`.
+
+**What happens on a restart:**
+
+- **Orderly stop** (`docker compose restart`, a deploy: SIGTERM): uvicorn waits up to 8 s
+  (`--timeout-graceful-shutdown`, inside Docker's 10 s before it sends SIGKILL) for running requests and
+  background tasks, then cancels them. A job that is cancelled marks itself `interrupted`. Seen live: a 3-question
+  job finished within the 8 s; a 4-question job was cancelled after 3 answers and read `interrupted 3 / 4`.
+  (The first setting, 20 s, was longer than Docker waits: the process was killed, and only the startup check below
+  marked the job.)
+- **Crash** (SIGKILL, out of memory, power): the job dies with the process. The ids of unfinished jobs are in the
+  Redis set `jobs:active`; at startup the API marks every job in it `interrupted`, with "submit it again". The
+  answers already given stay in the job and in the cache, so a resubmit pays only for the rest. Seen live:
+  `docker compose kill -s SIGKILL api` during a job, then `GET /v1/jobs/<id>` -> `interrupted`; `/health` ->
+  `interrupted_jobs_at_startup: 1`.
+- Nothing is re-run automatically.
+
+**Why BackgroundTasks and not a queue with a worker:** a job is at most 20 questions (~3-4 min). One API process
+serves our load. Losing a job on a crash costs a resubmit, and the cache makes that cheap. BackgroundTasks needs no
+extra service. Its costs are known and accepted:
+
+- jobs share the API's process and event loop
+- a crash loses the running job (it is marked, not retried)
+- the startup check is only right with one API process: compose runs one uvicorn worker
+
+With several API processes, or jobs that must survive a crash, the next step is a Redis queue with a separate
+worker (arq). That gives at-least-once delivery, retries and heartbeats, and needs idempotent jobs.
+
+### Docker and CI
+
+- `Dockerfile`: python:3.12-slim, the pinned requirements, the tokenizer downloaded at build time.
+  `docker/entrypoint.sh` builds the corpus on the first start (download -> ingest -> index, the same markers as the
+  Makefile), then starts uvicorn with one worker. No `.env` and no document text go into the image
+  (`.dockerignore`): the keys come from `.env` at run time (`env_file`), and the documents are downloaded into the
+  mounted `./data`, so a corpus built by `make run` is reused.
+- `compose.yaml`: `api` and `redis` (7.4, append-only file in a volume, so budgets and job states survive a Redis
+  restart; port 6379 only on 127.0.0.1). The API starts when Redis is healthy. Health checks on both.
+- `.github/workflows/tests.yml`, on every push:
+  - pytest: no key, no Redis server, no documents. The model is replaced with FastAPI's `dependency_overrides`
+    (`FakeAgent`) or a scripted client, Redis with fakeredis, the index with a stand-in. A fixture fails any test
+    that opens a network connection.
+  - The image is built, and the job checks that it imports the API and holds no `.env` and no document text.
+- The existing offline evals still run in `evals-offline.yml`.
+
+Checked on a clean copy of the repository (only the files git would publish, a new venv): `pytest` 64 passed, the
+37 offline agent checks and the offline evals passed.
+
+| Test file | What it pins down |
+|---|---|
+| `tests/test_async_agent.py` | async loop answers with a checked citation; same trace as the sync driver; 20 runs overlap; each run pays only its own cost; streaming; limits, provider errors and timeouts end the run cleanly; no `report_issue` in read-only mode |
+| `tests/test_openrouter_async.py` | async client: cost recorded per ledger; 503 retried; 400 raised with its status; a timeout covers the whole call; the SSE parser joins text and tool-call pieces and reads `usage`; usage missing is flagged; an error inside the stream raises |
+| `tests/test_api.py` | 422 for 8 kinds of bad request; 401; JSON and SSE answers; cache hits, key contents, TTL, nothing incomplete cached, a new prompt not served old answers, single flight; 429 with Retry-After; INCR+EXPIRE in one transaction; budget reservation (also with interleaving), `budget_busy` vs `budget_exhausted`; 20 API requests overlap; jobs: 202, status, per-key 404, failures inside a job, budget end, restart -> interrupted; Redis down -> 503; provider down -> 503 |
+| `tests/test_no_blocking_calls.py` | no blocking call inside any coroutine (and the check fails on bad code) |
+
+Mutation check (by hand, not in CI): 10 deliberate bugs were put into the code one at a time, and each made at
+least one test fail. The bugs: tools on the event loop; the cost ledger not passed to the tool thread; a sync model
+call in the async driver; the prompt left out of the cache key; the rate limit without a transaction; partial
+answers cached; the budget not settled after an error; no single flight; no budget over-check; jobs not marked at a
+restart. Two of them passed the first version of the tests, and the tests were fixed.
+
 ## Files
 
 | Path | What |
@@ -700,6 +896,10 @@ The agent searched a second time ("council office phone number contact") to foll
 | `mcp_server.py` | MCP server (stdio): read-only `search_documents`, `list_documents`, validation, access groups |
 | `mcp_client.py` | the agent's MCP client: starts the server, lists its tools, calls them from synchronous code |
 | `config/mcp_access_v1.json` | access groups: which documents are staff-only, roles, whom to ask |
-| `.github/workflows/` | offline and live eval workflows |
+| `.github/workflows/` | offline and live eval workflows; `tests.yml`: pytest + Docker image build on every push |
+| `api/` | the HTTP API (block 4): `app.py` routes and lifespan, `schemas.py`, `service.py` (cache -> budget -> agent), `cache.py`, `limits.py` (rate limit, budget), `jobs.py`, `settings.py` |
+| `tests/` | pytest, offline: the API, the async agent, the async client, no blocking calls in coroutines |
+| `Dockerfile`, `compose.yaml`, `docker/entrypoint.sh` | the API + Redis in Docker; the first start builds the corpus |
+| `requirements-dev.txt` | test-only dependencies (pytest, fakeredis) |
 | `Makefile` | one-command run and eval targets |
 | `REPORT.md` | metrics and error analysis |

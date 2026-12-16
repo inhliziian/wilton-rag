@@ -26,19 +26,30 @@ Tools via MCP (--tools-via mcp): search_documents and list_documents are called 
 specs come from the server's list_tools. The loop, limits, retries, faults, trace and the confirmation guard are
 the same. report_issue stays local (its side effect needs the person's yes, which lives here). A 403 from the
 server becomes the status "forbidden": not retried, and the document is not asked for again in this question.
+
+Sync and async: the loop (_turn) is a generator that does no I/O itself. It yields what it needs: a model call
+(_Chat) or blocking work (_Blocking: a tool call, a memory summary), and gets the result back. run_agent drives
+it synchronously (CLI, evals); arun_agent drives it on an event loop (the API): model calls go through the async
+client, optionally streamed token by token, and blocking work runs in a worker thread. One loop, so the limits,
+the confirmation guard and the trace are the same in both.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextvars
 import json
 import logging
 import re
 import sys
 import threading
 import time
+import uuid
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 import random
@@ -84,6 +95,7 @@ def call_with_timeout(fn, timeout: float):
     """Run fn() in a thread; TimeoutError after `timeout` s. (Python cannot kill the thread: it finishes
     in the background and its result is dropped.)"""
     box: dict = {}
+    ctx = contextvars.copy_context()      # the thread counts its API costs to the caller's ledger (openrouter.track)
 
     def target():
         try:
@@ -91,7 +103,7 @@ def call_with_timeout(fn, timeout: float):
         except Exception as e:  # noqa: BLE001 - handed to the caller
             box["error"] = e
 
-    t = threading.Thread(target=target, daemon=True)
+    t = threading.Thread(target=lambda: ctx.run(target), daemon=True)
     t.start()
     t.join(timeout)
     if t.is_alive():
@@ -358,13 +370,94 @@ def _targets(raw_args: str, denied: dict[str, dict]) -> dict | None:
     return denied.get(a.get("doc_id")) if isinstance(a.get("doc_id"), str) else None
 
 
+@dataclass
+class _Chat:
+    """The loop asks for one model call: kwargs for openrouter.chat_message. step: its number (None: the wrap-up)."""
+    kwargs: dict
+    step: int | None
+
+
+@dataclass
+class _Blocking:
+    """The loop asks for blocking work (a tool call, a memory summary): fn() runs off the event loop in the API."""
+    fn: object
+
+
 def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = DEFAULT_TOOLS,
               model: str = DEFAULT_LLM, limits: dict | None = None, on_step=None, faults: str | None = None,
               tool_timeout: float = TOOL_TIMEOUT, confirm=None, read_only: bool = False,
               history: list[dict] | None = None, tools_via: str = "local", role: str | None = None,
-              mcp=None, memory=None) -> dict:
-    """One user turn.
+              mcp=None, memory=None, trace_id: str | None = None) -> dict:
+    """One user turn, synchronously (CLI, evals). The arguments are described in _turn."""
+    with openrouter.track() as cost:
+        gen = _turn(question, prompt, tools_version, model, limits, on_step, faults, tool_timeout, confirm,
+                    read_only, history, tools_via, role, mcp, memory, trace_id, cost)
+        try:
+            req, res, err = next(gen), None, None
+        except StopIteration as done:          # stopped before any call (a limit of 0)
+            return done.value
+        while True:
+            try:
+                if isinstance(req, _Chat):
+                    res = openrouter.chat_message(**req.kwargs)
+                else:
+                    res = req.fn()
+                err = None
+            except Exception as e:  # noqa: BLE001 - handed to the loop, which decides
+                err = e
+            try:
+                req = gen.throw(err) if err is not None else gen.send(res)
+            except StopIteration as done:
+                return done.value
 
+
+async def arun_agent(question: str, client, *, prompt: str = DEFAULT_PROMPT, tools_version: str = DEFAULT_TOOLS,
+                     model: str = DEFAULT_LLM, limits: dict | None = None, on_step=None, on_token=None,
+                     faults: str | None = None, tool_timeout: float = TOOL_TIMEOUT, confirm=None,
+                     read_only: bool = False, history: list[dict] | None = None, memory=None,
+                     trace_id: str | None = None, ledger: openrouter.Ledger | None = None) -> dict:
+    """One user turn on an event loop (the API).
+
+    client:   an openrouter.AsyncOpenRouter (or a stand-in with the same coroutines: the tests).
+    on_token: on_token(step, text) for every piece of model text as it arrives (the calls are streamed);
+              None = plain calls. Text of a step that then asks for tools comes too (step tells them apart).
+    ledger:   collects this turn's costs; pass one to read them even if the turn is cancelled (a client that
+              disconnects from a stream).
+    Tools run in worker threads (asyncio.to_thread): their search is CPU work plus HTTP calls of its own, and a
+    confirm callback may wait for a person; neither may block the event loop. Tools via MCP are not offered here.
+    """
+    with openrouter.track(ledger) as cost:
+        gen = _turn(question, prompt, tools_version, model, limits, on_step, faults, tool_timeout, confirm,
+                    read_only, history, "local", None, None, memory, trace_id, cost)
+        try:
+            req, res, err = next(gen), None, None
+        except StopIteration as done:          # stopped before any call (a limit of 0)
+            return done.value
+        while True:
+            try:
+                if isinstance(req, _Chat) and on_token is not None:
+                    step = req.step
+                    res = await client.stream_chat_message(**req.kwargs, on_delta=lambda t: on_token(step, t))
+                elif isinstance(req, _Chat):
+                    res = await client.chat_message(**req.kwargs)
+                else:
+                    res = await asyncio.to_thread(req.fn)
+                err = None
+            except Exception as e:  # noqa: BLE001 - handed to the loop, which decides
+                err = e
+            try:
+                req = gen.throw(err) if err is not None else gen.send(res)
+            except StopIteration as done:
+                return done.value
+
+
+def _turn(question, prompt, tools_version, model, limits, on_step, faults, tool_timeout, confirm, read_only,
+          history, tools_via, role, mcp, memory, trace_id, cost: openrouter.Ledger):
+    """One user turn: the loop. A generator: yields _Chat / _Blocking, gets their result (or their exception),
+    returns the trace. Run it with run_agent or arun_agent.
+
+    cost:     the Ledger of this turn (openrouter.track): trace["usd"] is read from it, not from the process total.
+    trace_id: an id for this turn (the API's, so its log lines and the trace match); None = a new one.
     faults:   a FAULTS spec (faults.py); None = the FAULTS environment variable.
     confirm:  confirm(name, args, key) -> bool, asks a person before a side effect; None = never confirmed.
     read_only: side-effect tools are not offered to the model at all (and blocked if it names one anyway).
@@ -410,7 +503,8 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
             return None
         return (f"NOT DONE: the user did not confirm, so {name} was not run and nothing was sent. Tell the user it "
                 f"was not sent. Do not call {name} again unless the user asks again.")
-    trace = {"question": question, "answer": None, "status": None, "stop": None, "prompt": prompt,
+    trace = {"trace_id": trace_id or uuid.uuid4().hex[:16],
+             "question": question, "answer": None, "status": None, "stop": None, "prompt": prompt,
              "tools_version": tools_version, "model": model, "limits": limits, "steps": [], "tool_calls": [],
              "tokens_in": 0, "tokens_out": 0, "usd": 0.0, "usd_llm": 0.0, "seconds": 0.0,
              "faults": injector.describe() or None, "broken_tools": [], "read_only": read_only,
@@ -419,7 +513,7 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
              "memory": memory.state() if memory is not None else None,
              "session_sources": dict(memory.sources) if memory is not None else {},
              "messages": messages}
-    t0, usd0, llm0 = time.time(), sum(openrouter.COSTS.values()), openrouter.COSTS[model]
+    t0 = time.time()
     calls_made: Counter = Counter()
     broken: dict[str, str] = {}      # tool -> why: after "unavailable" or a schema error it is not called again
     denied: dict[str, dict] = {}     # doc_id -> the 403: that document is not asked for again in this question
@@ -429,8 +523,8 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
                     finish_reason=usage.get("finish_reason"))
         trace["tokens_in"] += step["tokens_in"]
         trace["tokens_out"] += step["tokens_out"]
-        trace["usd"] = sum(openrouter.COSTS.values()) - usd0
-        trace["usd_llm"] = openrouter.COSTS[model] - llm0
+        trace["usd"] = cost.usd
+        trace["usd_llm"] = cost.costs[model]
 
     def elapsed_now() -> float:           # time spent waiting for a person's yes/no does not count
         return time.time() - t0 - trace["human_wait_s"]
@@ -444,10 +538,10 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
         step = {"step": len(trace["steps"]) + 1}
         m0 = time.time()
         try:
-            msg, usage = openrouter.chat_message(
-                messages, model, tools=specs, temperature=0, max_tokens=STEP_MAX_TOKENS,
+            msg, usage = yield _Chat(dict(
+                messages=messages, model=model, tools=specs, temperature=0, max_tokens=STEP_MAX_TOKENS,
                 reasoning={"enabled": False},        # thinking tokens would eat max_tokens (REPORT.md E4)
-                timeout=max(limits["max_seconds"] - elapsed, 1), retries=2)
+                timeout=max(limits["max_seconds"] - elapsed, 1), retries=2), step["step"])
         except httpx.TimeoutException:
             trace["stop"] = f"max_seconds: model call did not finish within the {limits['max_seconds']} s limit"
             break
@@ -502,16 +596,17 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
                                   "memory."}
             else:
                 calls_made[key] += 1
-                rec = execute(c["name"], c["args"], timeout=tool_timeout,
-                              deadline=time.time() + limits["max_seconds"] - elapsed, injector=injector, guard=guard,
-                              available=set(names), remote=remote)
+                rec = yield _Blocking(partial(
+                    execute, c["name"], c["args"], timeout=tool_timeout,
+                    deadline=time.time() + limits["max_seconds"] - elapsed, injector=injector, guard=guard,
+                    available=set(names), remote=remote))
                 trace["human_wait_s"] += rec.get("human_wait_s", 0.0)
                 if rec["status"] in ("unavailable", "schema_error"):
                     broken[c["name"]] = rec["error"]
                 if rec["status"] == "forbidden" and (rec.get("denied") or {}).get("doc_id"):
                     denied[rec["denied"]["doc_id"]] = rec["denied"]
             rec.update(step=step["step"], id=c["id"])
-            trace["usd"] = sum(openrouter.COSTS.values()) - usd0      # the tools cost money too (rerank)
+            trace["usd"] = cost.usd      # the tools cost money too (rerank)
             trace["tool_calls"].append(rec)
             messages.append({"role": "tool", "tool_call_id": c["id"], "content": rec["content"]})
             log.debug("step %d: %s(%s) -> %s", step["step"], c["name"], c["args"], rec["status"])
@@ -519,7 +614,7 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
             on_step(step, trace)
 
     if trace["stop"] != "answer" and not trace["stop"].startswith("answer:"):
-        wrap_up(trace, messages, specs, model, usd0, llm0, elapsed_now())
+        yield from wrap_up(trace, messages, specs, model, cost, elapsed_now())
 
     trace["seconds"] = round(time.time() - t0, 1)
     cited, invented = citations(trace["answer"], trace)
@@ -538,14 +633,16 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
             trace["status"] = "idk" if (trace["answer"] or "").lstrip().startswith(IDK) else "answered"
     if memory is not None:                       # remember this turn; may summarise old ones (an extra LLM call)
         usd = memory.usd
-        trace["memory"]["events"] = memory.add(question, trace["answer"], actions_of(trace), trace["sources"])
+        trace["memory"]["events"] = yield _Blocking(
+            partial(memory.add, question, trace["answer"], actions_of(trace), trace["sources"]))
         trace["memory"]["usd"] = round(memory.usd - usd, 6)
         trace["usd"] += memory.usd - usd
     return trace
 
 
-def wrap_up(trace: dict, messages: list, specs: list, model: str, usd0: float, llm0: float, elapsed: float) -> None:
+def wrap_up(trace: dict, messages: list, specs: list, model: str, cost: openrouter.Ledger, elapsed: float):
     """A limit stopped the run: one model call WITHOUT tools turns what was found into a partial answer.
+    A generator, like _turn (its model call is yielded).
 
     Its cost comes on top of the budget (at most WRAPUP_MAX_TOKENS output tokens). After a time limit or a
     model error there is no time or no model to ask, so the partial result is the list of sources found.
@@ -558,15 +655,15 @@ def wrap_up(trace: dict, messages: list, specs: list, model: str, usd0: float, l
                          "from the tool results above only, in at most 200 words: the most relevant findings with "
                          "citations, then one sentence on what you could not check."})
         try:
-            msg, usage = openrouter.chat_message(messages, model, tools=specs, tool_choice="none", temperature=0,
-                                                 max_tokens=WRAPUP_MAX_TOKENS, reasoning={"enabled": False},
-                                                 timeout=WRAPUP_TIMEOUT, retries=1)
+            msg, usage = yield _Chat(dict(messages=messages, model=model, tools=specs, tool_choice="none",
+                                          temperature=0, max_tokens=WRAPUP_MAX_TOKENS, reasoning={"enabled": False},
+                                          timeout=WRAPUP_TIMEOUT, retries=1), None)
             messages.append(msg)
             trace["wrapup"] = {"tokens_in": usage.get("prompt_tokens", 0), "tokens_out": usage.get("completion_tokens", 0)}
             trace["tokens_in"] += trace["wrapup"]["tokens_in"]
             trace["tokens_out"] += trace["wrapup"]["tokens_out"]
-            trace["usd"] = sum(openrouter.COSTS.values()) - usd0
-            trace["usd_llm"] = openrouter.COSTS[model] - llm0
+            trace["usd"] = cost.usd
+            trace["usd_llm"] = cost.costs[model]
             if msg["content"].strip():
                 trace["answer"] = msg["content"].strip()
                 if usage.get("finish_reason") == "length":
@@ -589,7 +686,8 @@ def wrap_up(trace: dict, messages: list, specs: list, model: str, usd0: float, l
 def save_trace(trace: dict) -> Path:
     TRACES.mkdir(exist_ok=True)
     slug = re.sub(r"[^a-z0-9]+", "-", trace["question"].lower())[:40].strip("-")
-    path = TRACES / f"{datetime.now():%Y%m%d-%H%M%S}-{slug}.json"
+    tid = f"-{trace['trace_id']}" if trace.get("trace_id") else ""   # unique, and findable from an API response
+    path = TRACES / f"{datetime.now():%Y%m%d-%H%M%S}-{slug}{tid}.json"
     path.write_text(json.dumps(trace, indent=1, ensure_ascii=False, default=str))
     return path
 
@@ -707,6 +805,7 @@ def render_trace(trace: dict, text_chars: int | None = 240) -> str:
     bar = "-" * 100
     mcp = trace.get("mcp")
     out = [bar, f"RUN  prompt {trace['prompt']} | tools {trace['tools_version']} | {trace['model']}"
+           + (f" | trace {trace['trace_id']}" if trace.get("trace_id") else "")
            + (f" | faults {trace['faults']}" if trace.get("faults") else ""),
            *([f"     tools via MCP: server {mcp['name']} {mcp['version']} over stdio, client role '{mcp['role']}' "
               "(search_documents, list_documents remote; report_issue local)"] if mcp else []),

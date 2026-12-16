@@ -4,6 +4,10 @@
 #                             tools run on the MCP server, which the agent starts itself (stdio)
 #   make run Q="..."          the same, one question, then exit
 #   make mcp                  only the MCP server (stdio), for another client: Claude Code, Claude Desktop, Inspector
+#   make up                   the HTTP API + Redis in Docker (docker compose up --build): http://localhost:8000/docs
+#   make api                  the HTTP API on the host (uvicorn, reload), with Redis from compose
+#   make api-key              put a new API key for the HTTP API into .env (API_KEYS), if it has none
+#   make test                 pytest: the API, the async agent, the async client (offline, no key, no Redis)
 #   make checks               the agent's offline checks (no key, no cost)
 #   make agent-eval           live: the agent task set, local + over MCP (API calls, about $0.25)
 #   make ask Q="..."          the block 2 RAG pipeline (rag.py), with the context the LLM saw
@@ -20,7 +24,7 @@ PY      := .venv/bin/python
 Q       ?=
 RAG_Q   := $(if $(Q),$(Q),What should a councillor do if someone offers them a gift?)
 
-.PHONY: run mcp checks agent-eval ask index chunks eval eval-offline calibrate corpus setup clean
+.PHONY: run mcp up down api api-key test checks agent-eval ask index chunks eval eval-offline calibrate corpus setup clean
 
 run: index
 	@if [ -n "$(Q)" ]; then $(PY) agent.py "$(Q)" --tools-via mcp; \
@@ -28,6 +32,35 @@ run: index
 
 mcp: index
 	$(PY) mcp_server.py
+
+up: api-key
+	docker compose up --build
+
+down:
+	docker compose down
+
+api: index api-key
+	docker compose up -d redis
+	$(PY) -m uvicorn api.app:create_app --factory --reload --port 8000
+
+# A random key for the HTTP API, written into .env if API_KEYS is empty (never printed: read it in .env)
+api-key: .env
+	@if grep -qE '^API_KEYS=.+' .env; then echo ">> .env already has API_KEYS"; else \
+	  key=$$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))'); \
+	  grep -q '^API_KEYS=' .env && sed -i.bak "s/^API_KEYS=.*/API_KEYS=local:$$key/" .env && rm -f .env.bak \
+	    || { [ -z "$$(tail -c1 .env)" ] || echo >> .env; echo "API_KEYS=local:$$key" >> .env; }; \
+	  echo ">> API_KEYS written to .env (client 'local'); send it as X-API-Key"; fi
+
+.env:
+	cp .env.example .env
+	@echo ">> created .env: put your OPENROUTER_API_KEY in it"
+
+test: .venv/.installed-dev
+	$(PY) -m pytest -q
+
+.venv/.installed-dev: requirements-dev.txt requirements.txt | setup
+	$(PY) -m pip install -q -r requirements-dev.txt
+	@touch $@
 
 checks: setup
 	$(PY) evals/agent_checks.py
@@ -41,8 +74,7 @@ ask: index
 
 setup: .venv/.installed
 
-.venv/.installed: requirements.txt
-	@test -f .env || (cp .env.example .env && echo ">> created .env: put your OPENROUTER_API_KEY in it")
+.venv/.installed: requirements.txt | .env
 	test -d .venv || python3 -m venv .venv
 	$(PY) -m pip --version >/dev/null 2>&1 || $(PY) -m ensurepip >/dev/null   # venvs made by uv have no pip
 	$(PY) -m pip install -q -r requirements.txt
