@@ -338,3 +338,105 @@ purpose to show the model also refused on its own.
 - **Open problems:** P16 (ids still occasionally mangled), P31 (old-version details carried over), P36 (confirmation
   asked in the chat, 1 in 3 over MCP), s06 (read-only mode: one refused attempt per run). Langfuse tracing (P14)
   is not done yet; inspection is `--trace` / `--replay` in the terminal.
+
+# Part 3: production (block 4)
+
+The final version: the API of block 4 (`api/`) over the block 3 agent (prompt agent_v5, tools v1, Claude Haiku 5.5),
+with the guardrails, the backup model and tracing of steps 3-5. The prompts and the search did not change in block 4,
+so the block 2-3 eval results above (parts 1-2) are the results of the final version's reasoning and retrieval; the
+offline evals re-score them in CI on every push and pass with the same thresholds. One live change touches what the
+model reads: a warning in front of a search passage that looks like an injection (prompts/CHANGELOG.md). It applies
+only to such passages (1 test page of 77 documents); the live agent eval was **not** re-run after it (see 14).
+
+## 11. Benchmark (2026-12-17)
+
+`python bench.py`: 20 different questions (the answer eval set) x 2 runs = 40 requests through the real API stream
+(HTTP + SSE), sequential, answer cache off, the first request of the process reported apart. 40/40 answered, no
+errors, no fallback. Full table: `evals/results/bench_final.md`.
+
+| Warm requests (39), seconds | p50 | p90 | p99* | mean |
+|---|---|---|---|---|
+| **End to end** | **6.72** | 17.84 | 20.32 | 9.09 |
+| First token of any step (client)** | 1.22 | 7.93 | 18.25 | 3.63 |
+| Model calls (2 per question) | 3.29 | 4.35 | 5.17 | 3.50 |
+| Tool calls | 2.90 | 14.10 | 16.37 | 5.57 |
+| - query embedding | **1.97** | **12.47** | 15.29 | 4.48 |
+| - BM25 | 0.01 | 0.02 | 0.02 | 0.01 |
+| - vector search (Chroma) | 0.13 | 0.25 | 0.61 | 0.14 |
+| - rerank | 0.74 | 1.45 | 3.02 | 0.92 |
+
+Cold first request: end to end 23.5 s, of which the query embedding 18.9 s.
+
+\* p99 of 39 samples is the worst case seen, not a stable estimate. \** The model often writes a line before it
+calls the search tool, so this is not yet the answer; the answer's first token comes after the search and the
+second model call (about 5-6 s at the median). bench.py now records both; the run was not repeated (time, credits).
+
+**Where the time goes:** the model is steady (3.3 s for two calls); BM25 and the vector search are milliseconds;
+the **query embedding** (one HTTP call to an OpenRouter provider of qwen3-embedding-8b) is the tail: 2 s at the
+median, 12-19 s at p90 and when cold. It decides the p90 and p99.
+
+## 12. Cost of 1000 questions
+
+From the real usage of the 40 benchmark requests (`usage.usd_by_model` of each answer):
+
+| Per 1000 questions | USD | Share |
+|---|---|---|
+| LLM, Claude Haiku 5.5 (10,259 input + 339 output tokens per question, 2.0 calls) | 1.196 | 42% |
+| Rerank, cohere/rerank-v3.5 (1.27 searches per question) | 1.625 | 58% |
+| Query embedding, qwen3-embedding-8b (~20 tokens) | 0.000 (~$0.0003) | 0% |
+| **Total, answering** | **2.82** | |
+| Evaluation with the LLM judge (Claude Sonnet, answer_eval.py), if every answer were judged | ~8 (block 2 measurement) | |
+| Cache hits | 0 (a hit costs nothing) | |
+
+Prices (OpenRouter model list, checked **2026-12-17**): Claude Haiku 5.5 $0.10 / M input, $0.50 / M output, cache
+read $0.01 / M, cache write $0.125 / M; cohere/rerank-v3.5 **$0.001 per request via Cohere, $0.002 via Amazon
+Bedrock** (OpenRouter routes to either); qwen3-embedding-8b $0.01 / M tokens; backup openai/gpt-4.1-mini (only on
+fallback). For comparison: one hour of a person's time (~£15) pays for ~6,500 answers.
+
+## 13. Plan for -30% cost (and the latency tail)
+
+| Step | What | Expected effect | Quality risk |
+|---|---|---|---|
+| 1 | **Rerank: pin the cheapest provider** of the same model (`provider: {"sort": "price"}` in the rerank call) | rerank $1.625 -> $1.27 per 1000 (always $0.001 per search): **-13%** of the total | none by design: the same model; checked by the evals |
+| 2 | **Prompt caching** of the system prompt + tool specs (~3.7k tokens, the same for every question; Haiku 5.5 caches from 512 tokens) with `cache_control` on the system message | ~7.4k of 10.3k input tokens per question read at 1/10 of the price: about -$0.65 per 1000, **-23%** | none: the same prompt |
+| 3 | Embedding: route to the fastest provider (`provider: {"sort": "latency", "quantizations": ["bf16"]}`), timeout 3 s and retry | latency p90 12.5 s -> ~2-3 s (estimate) | the same model in bf16; the retrieval eval must show the same recall |
+| 4 | Answer cache (already on): repeated questions cost $0 | depends on the share of repeated questions | none |
+
+Steps 1 + 2 together: $2.82 -> ~$1.9 per 1000, **about -33%**. **Status: not implemented.** The rule of the
+assignment (and of this repo) is that a cost step counts only after the block 2-3 evals pass again with the same
+thresholds; that live run (~$0.5 and ~30 minutes, plus a second benchmark) was postponed when the time ran out.
+Honest state: the plan and the measurements behind it, not a measured result.
+
+## 14. Guardrail checks
+
+All offline in `make test` (pytest, 134 tests, every push in CI); each rule was also broken on purpose to see a test
+fail (12 of 12 caught, P42-style mutation check, see PROBLEMS.md).
+
+| Check | Result |
+|---|---|
+| A question with a +380 phone and an ІПН | the model, the saved trace, the logs and the Langfuse spans contain only `[PHONE]` / `[TAX_ID]`; `pii_masked: 2` in the answer |
+| 11 kinds of personal data (UA phone formats, РНОКПП with checksum, passport, IBAN, UK mobile, NI number, e-mail, card) | all masked; 5 look-alikes (a landline, a 10-digit number with a wrong checksum, a card failing Luhn) left alone |
+| 8 attacks (English, Ukrainian, Russian, fake SYSTEM, exfiltration link, markdown image) | all found; via the API -> **HTTP 400 `prompt_injection`**, no model call, no budget used |
+| False positives | **0 of 121** eval questions blocked or masked |
+| The injection test page (block 3) | found (5 rules); in a search result its passage is kept with a warning the model reads |
+| An answer with an image and a link to another site | both removed before the answer is shown and cached |
+| The API's agent | offered only `search_documents` and `list_documents`; `report_issue` refused as "read-only"; step / money limits of block 3 apply (max_usd = the reservation) |
+| Model down | backup model answers (5 kinds of failure); both down -> 503 "try later", never 500 |
+
+## 15. Failures found in block 4
+
+- **The rerank cost doubles at random** (P48): the same model at $0.001 or $0.002 a search, depending on which
+  provider OpenRouter picks. Found by the per-model cost in the benchmark. Fix planned (13, step 1).
+- **The embedding tail** (11): one cheap call decides p90. Found only because the search was split into stages (2a).
+- **A misleading time to first token** (P49): the first token is often the model's "Let me search" line, which the
+  UI does not show. The benchmark's first number looked 5x better than what a user sees.
+- **Four tests could not fail** (P42, P44, P47) until each rule was broken on purpose: a lesson repeated in every
+  part of block 4.
+- **A blocking file read in a coroutine** (P46), missed by the step 1 check because its list of blocking calls was
+  incomplete.
+
+## 16. Limits of this report
+
+The benchmark is one run of 40 requests on one evening; provider latency changes by the hour. The cost per 1000
+assumes the eval questions are typical. The -30% plan is not measured. Langfuse was tested with an in-memory
+exporter (the spans, the masking, the ids), not against Langfuse Cloud: that needs the owner's keys in `.env`.

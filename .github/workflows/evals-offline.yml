@@ -28,7 +28,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Compile all scripts
-        run: python -m compileall -q *.py evals/*.py
+        run: python -m compileall -q *.py evals/*.py api/*.py tests/*.py
 
       - name: Answer eval (offline, saved answers) with thresholds
         run: python evals/answer_eval.py --offline --check

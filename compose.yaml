@@ -1,0 +1,44 @@
+# One command: docker compose up --build      (then http://localhost:8000/docs)
+# Needs .env with OPENROUTER_API_KEY and API_KEYS (cp .env.example .env; `make setup` fills in an API key).
+# The first start downloads and indexes the documents into ./data (~2-3 min; `docker compose logs -f api`).
+services:
+  api:
+    build: .
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    # the host's user, so files written into ./data and ./traces are yours (Linux; macOS maps it anyway)
+    user: "${UID:-1000}:${GID:-1000}"
+    ports:
+      - "127.0.0.1:8000:8000"     # the UI (/ui) and /metrics have no key: only this machine reaches them
+    volumes:
+      - ./data:/app/data           # corpus, chunks, index: shared with `make run` on the host
+      - ./traces:/app/traces       # one JSON trace per question (python agent.py --replay traces/<file>)
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 300s           # the first start builds the corpus
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    # appendonly: budgets, job states and cached answers survive a Redis restart
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
+    ports:
+      - "127.0.0.1:6379:6379"     # for `make api` (the API on the host); not reachable from other machines
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  redis-data:

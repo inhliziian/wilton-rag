@@ -21,7 +21,7 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 | P11 | 1c | An answer given while a tool was down was reported as "answered" | ✅ |
 | P12 | 1c | A 3-second tool timeout is shorter than real search latency | ✅ noted |
 | **P13** | **1b** | **No readable way to check a run by hand: added only when the user asked for it** | ✅ |
-| **P14** | **1b** | **A text trace in the terminal is not enough to review runs: a visual UI (Langfuse) is needed** | 🔓 |
+| **P14** | **1b** | **A text trace in the terminal is not enough to review runs: a visual UI (Langfuse) is needed** | ✅ B4 4 (Langfuse traces, needs the owner's keys) |
 | P15 | 1d | After a dropped connection, the agent would say "already reported" about its own new ticket | ✅ |
 | P16 | 1d | Mangled source ids again (P6 not fixed by the prompt rule alone) | 🔓 |
 | P17 | 1d | "How do I report fly-tipping?" answered with an offer to file a report, without searching | 🔓 confirmed by 1e |
@@ -45,6 +45,19 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 | P35 | 3d | Memory kept only the answer text: the agent doubted its own ticket, and re-cited sources were flagged | ✅ |
 | P36 | 3d | Confirmation asked in the chat again (P20 back over MCP, 2 of 6 runs) | 🔓 |
 | P37 | 4 | README had no section on the agent; `make run` started the block 2 RAG, not the agent | ✅ |
+| P38 | B4 1a | Cost per question read from a process-wide counter: wrong as soon as two questions run at once | ✅ |
+| P39 | B4 1d | 3 of 20 concurrent questions refused with "retry after midnight" while $0.41 of $0.50 was unspent | ✅ |
+| P40 | B4 1e | Graceful shutdown set to 20 s, but Docker kills the container after 10 s | ✅ |
+| P41 | B4 1f | `make api-key` appended to the last line of a `.env` without a final newline (and the check printed the key) | ⚠️ rotate the key |
+| P42 | B4 1c-1d | Two deliberate bugs passed the first API tests (partial answers cached; budget race never raced) | ✅ tests fixed |
+| P43 | B4 2a | The first-token list was printed among the search stages in the TIME line | ✅ |
+| P44 | B4 2a | A test of the model time passed with the model time set to zero | ✅ test fixed |
+| P45 | B4 2a | A timing test failed about 1 run in 4 (compared with a time rounded to 0.1 s) | ✅ |
+| P46 | B4 UI | A blocking file read inside a coroutine (`/ui`), missed by the step 1 check | ✅ |
+| P47 | B4 4 | The Langfuse mask hook could be removed without a test failing | ✅ test added |
+| P48 | B4 2b | The same rerank model costs $0.001 or $0.002 a search, by provider | 🔓 fix planned (REPORT 13) |
+| P49 | B4 2b | The benchmark's "time to first token" measured the model's preamble, not the answer | ⚠️ tool fixed, run not repeated |
+| P50 | B4 4 | Installing langfuse upgraded OpenTelemetry under chromadb's exporter (version conflict) | ✅ |
 
 ---
 
@@ -554,3 +567,142 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
   thresholds met, 37/37 checks; the README examples were run (the declined report: no ticket).
 - **Lesson:** each part was documented as it was built, but nobody re-read the README as a whole against the
   assignment's list of what must be in it. Do that before the deadline, not after.
+
+
+## P38. The cost of one question came from a counter for the whole process (B4 1a)
+
+- **Found by:** reading the agent before wrapping it in the API (design review, before any API code ran).
+- **Problem:** `trace["usd"]` was `sum(openrouter.COSTS) - sum at the start`, a counter for the whole process. In
+  the CLI one question runs at a time, so it was right. In the API twenty run at once: each question's cost would
+  include the others' calls, and the daily budget per key would be charged for other clients' questions.
+  `memory.llm_summary` measured its cost the same way.
+- **Fix:** `openrouter.track()`, a ledger per run in a context variable. Every recorded cost goes to the process
+  counter and to every open ledger; the tool's worker thread (`call_with_timeout`, `asyncio.to_thread`) copies the
+  context, so rerank and embedding costs reach the right question. `run_agent`, `arun_agent` and the memory summary
+  each open one.
+- **Checked:** `tests/test_async_agent.py::test_each_question_pays_only_its_own_costs`: 20 concurrent runs, each
+  trace exactly 2 model calls + 1 rerank; the process total is 20 times that. Mutation: without the context copy in
+  `call_with_timeout` the test fails.
+
+## P39. A 429 said "retry after midnight" while the budget was only reserved (B4 1d)
+
+- **Found by:** the live load check, 20 different questions sent at once through Docker.
+- **Problem:** 17 answered and 3 got 429 `budget_exhausted` with `Retry-After` = seconds to UTC midnight (~1.5 h),
+  while `/v1/usage` showed $0.09 of $0.50 spent. The rest was *reserved*: each running question holds its $0.03
+  limit until it ends. Refusing the 18th concurrent question is the point of the reservation, but the answer was
+  wrong: the money came back within seconds, not at midnight.
+- **Fix:** reserved money is counted separately (`reserved:<client>:<day>`). A refusal while reservations hold the
+  budget is 429 `budget_busy` with `Retry-After: 10`; only a budget that is really spent is `budget_exhausted` until
+  midnight. `/v1/usage` shows `usd_spent` and `usd_reserved`, and the log line of every refused request names its
+  error.
+- **Checked:** `test_a_429_says_whether_the_budget_is_spent_or_only_reserved`: two running questions hold $0.06 of
+  $0.06, a third gets `budget_busy` / 10 s; after they finish nothing is reserved and the third is answered.
+- **Accepted limit:** one key can run about 16 questions at once (0.50 / 0.03). A crash leaves the reservations of
+  the questions it killed counted until the day ends (on the safe side).
+
+## P40. The graceful shutdown was longer than Docker waits (B4 1e)
+
+- **Found by:** checking the README's restart claim live: a 4-question job, then `docker compose restart api`.
+- **Problem:** uvicorn was started with `--timeout-graceful-shutdown 20`: wait up to 20 s for running requests and
+  jobs, then cancel them, so a cancelled job can mark itself `interrupted`. But `docker compose restart` sends
+  SIGKILL after 10 s. The process was killed first; the job was marked only by the startup check of the new
+  process. The README described a shutdown path that never ran.
+- **Fix:** 8 s, inside Docker's 10 s. README describes both paths (orderly stop: the job marks itself; crash: the
+  next start marks it).
+- **Checked:** live, the same test again: "Cancel 1 running task(s), timeout graceful shutdown exceeded" in the
+  log, the job `interrupted 3 / 4`, `/health` `interrupted_jobs_at_startup: 0` (nothing was left for the startup
+  check). The crash path was checked live with `docker compose kill -s SIGKILL api` (job `interrupted`, startup
+  count 1) and in `test_jobs_unfinished_at_a_restart_are_marked_interrupted`.
+
+## P41. `make api-key` broke a `.env` without a final newline (B4 1f)
+
+- **Found by:** my check after running it on the owner's `.env`: compare every line except `API_KEYS` with a copy.
+- **Problem:** the owner's `.env` had no newline at the end. `echo "API_KEYS=..." >> .env` glued the new key onto
+  the `OPENROUTER_API_KEY` line, which broke both. Worse, the check printed the differing lines (a `diff`), so the
+  OpenRouter key appeared in the coding agent's session output.
+- **Fix:** the target adds a newline first if the file does not end with one; `.env` was restored from the copy and
+  checked (`OPENROUTER_API_KEY` intact, one `API_KEYS` line, every other line unchanged). Checks on secret files
+  compare without printing (`[ "$(...)" = "$(...)" ]`), never with `diff`.
+- **Checked:** both paths on scratch copies: a fresh `.env` from `.env.example` (`sed` replaces the empty line),
+  and a file without a final newline; a second run says "already has API_KEYS".
+- **Open:** the OpenRouter key was shown in a session transcript. Rotating it (openrouter.ai/keys) is the safe
+  step; it is the owner's call.
+
+## P42. Two deliberate bugs passed the first API tests (B4 1c-1d)
+
+- **Found by:** a mutation check: 10 bugs put into the code one at a time, the tests run after each.
+- **Problem:** 8 were caught. Missed: (1) partial answers stored in the cache: every test case of a partial answer
+  also had a stop reason other than `answer`, so the second guard hid the first. The real combination exists (a
+  tool failed, the agent answered from what it got: `partial` with stop `answer`). (2) The budget check after
+  `INCRBYFLOAT` removed: the concurrency test never raced, because fakeredis answers without yielding to the event
+  loop, so each request read and reserved in one go. The first fix (a delay *before* the read) still did not race.
+- **Fix:** a `partial` + `answer` case; a Redis stand-in whose `GET` reply is delayed after the read, so 20
+  concurrent reservations all see "nothing spent" (as over a real socket).
+- **Checked:** all 10 bugs now fail at least one test.
+- **Lesson:** a test that never failed has not shown it can. An in-memory stand-in removes exactly the timing a race
+  test needs.
+
+## P43. The first-token list was printed as a search stage (B4 2a)
+
+- **Found by:** reading the first live `--trace` with the new timings.
+- **Problem:** the TIME line listed every `timing` key that ends in `_ms` as a search stage. `first_token_ms` (a
+  list, one per model step) ends in `_ms` too, so the line read `rerank 2604, first_token [None, None]`. The line
+  was also printed twice, because `--trace` prints the step view and then the summary.
+- **Fix:** the stage list leaves out `first_token_ms`, which gets its own part of the line ("model first token ...
+  ms", only when streamed). The TIME and COST lines are only in the summary; the step view shows the stages per
+  tool call.
+- **Checked:** a test that the TIME line has no `first_token`; the live trace replayed.
+
+## P44. A test of the model time could not fail (B4 2a)
+
+- **Found by:** the mutation check of 2a: 9 bugs put in one at a time.
+- **Problem:** with `llm_ms` set to 0, the tests still passed. The scripted model answers at once, so every step
+  took 0 ms and "the sum of the step times" was 0 either way.
+- **Fix:** that test uses a scripted model with a 20 ms delay and asks for at least 40 ms over the two steps.
+- **Checked:** all 9 bugs now fail a test.
+
+## P45. A timing test failed about 1 run in 4 (B4 2a)
+
+- **Found by:** running the whole suite several times after steps 3-5 were added (more load, slower runs).
+- **Problem:** `ttft_ms <= trace["seconds"] * 1000 + 50`: `seconds` is rounded to 0.1 s and starts a moment after
+  the driver's clock, so a correct TTFT could exceed it.
+- **Fix:** the test compares with a time it measures itself around the run. **Checked:** 10 + 8 full runs green.
+
+## P46. A blocking file read inside a coroutine (B4 UI)
+
+- **Found by:** reading my own `/ui` route: `read_text()` inside `async def`. The step 1 AST check passed: its list
+  of blocking calls had no file methods.
+- **Fix:** the page is read once at startup in a worker thread; the check now also flags `read_text`,
+  `read_bytes`, `write_*`, the Langfuse calls that do HTTP and the sync fallback, and covers observability.py.
+- **Checked:** the extended check failed on the old route, passes on the new one.
+
+## P47. The Langfuse mask hook could be removed without a test failing (B4 4)
+
+- **Found by:** the mutation check of steps 3-5 (12 bugs, one at a time): 11 caught.
+- **Problem:** the trace test sent a question that the input guardrail had already masked, so the second mask (the
+  SDK hook) was never needed.
+- **Fix:** a test that puts raw personal data into a model answer and a trace output and reads the spans.
+- **Checked:** 12 of 12 caught.
+
+## P48. The same rerank model costs $0.001 or $0.002 a search (B4 2b)
+
+- **Found by:** the cost per model in the benchmark ($1.625 per 1000 for 1.27 searches per question) and
+  OpenRouter's endpoint list: cohere/rerank-v3.5 is served by Cohere ($0.001 a request) and Amazon Bedrock ($0.002).
+- **Fix (planned):** `provider: {"sort": "price"}` in the rerank call: -13% of the total cost, the same model.
+  Not done: it needs the live evals after it (REPORT.md 13).
+
+## P49. The benchmark's first "time to first token" was the model's preamble (B4 2b)
+
+- **Found by:** reading the benchmark: TTFT p50 1.2 s but end to end 6.7 s, with the model's two calls taking 3.3 s.
+- **Problem:** the first `token` event is often the model's line before it calls the search tool ("Let me
+  search ..."); the UI drops that line. The user waits for the answer's first token.
+- **Fix:** bench.py records the first token of the step that ends as the answer, and the first of any step apart.
+  The owner stopped the re-run (time); REPORT.md 11 labels the number for what it is.
+
+## P50. langfuse upgraded OpenTelemetry under chromadb's exporter (B4 4)
+
+- **Found by:** a new DeprecationWarning in pytest, then `pip check`: opentelemetry-exporter-otlp-proto-grpc 1.45.2
+  (from chromadb) against sdk 1.46.2 (from langfuse).
+- **Fix:** the grpc exporter upgraded to 1.46.2 locally; Docker and CI install all requirements in one resolve.
+- **Checked:** `pip check` clean, the warning gone; the Docker build with the new requirements was still running at the commit (CI builds the image on push).
+
