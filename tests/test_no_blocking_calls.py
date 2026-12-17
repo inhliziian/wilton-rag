@@ -11,7 +11,7 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = sorted((ROOT / "api").glob("*.py")) + [ROOT / "openrouter.py", ROOT / "agent.py"]
+FILES = sorted((ROOT / "api").glob("*.py")) + [ROOT / "openrouter.py", ROOT / "agent.py", ROOT / "observability.py"]
 
 BLOCKING = {
     "time.sleep", "requests.get", "requests.post", "requests.request", "urllib.request.urlopen",
@@ -19,8 +19,10 @@ BLOCKING = {
     "openrouter.chat_message", "openrouter.chat", "openrouter.embed", "openrouter.rerank", "openrouter._post",
     "openrouter._get", "agent.run_agent", "agent.execute", "agent.save_trace", "agent.wrap_up",
     "tools.warm_up", "tools.run", "tools.call", "tools.search_documents", "execute", "run_agent", "save_trace",
-    "open", "input", "subprocess.run",
+    "open", "input", "subprocess.run", "chat_with_fallback", "agent.chat_with_fallback",
 }
+# methods that block whatever object they are called on: file I/O, and the Langfuse calls that do HTTP
+BLOCKING_METHODS = {"read_text", "read_bytes", "write_text", "write_bytes", "get_trace_url", "auth_check"}
 
 
 def dotted(node: ast.AST) -> str:
@@ -49,7 +51,7 @@ def blocking_calls() -> list[str]:
         for fn in (n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)):
             for call in calls_in(fn):
                 name = dotted(call.func)
-                if name in BLOCKING:
+                if name in BLOCKING or name.rsplit(".", 1)[-1] in BLOCKING_METHODS:
                     found.append(f"{path.name}:{call.lineno} {fn.name}() calls {name}")
     return found
 

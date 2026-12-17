@@ -11,7 +11,12 @@ Switched on by the FAULTS environment variable (or agent.py --faults). Off when 
     FAULTS=503x1                     only the first call fails, the next ones work (tests the retry)
     FAULTS=search_documents:503x2,list_documents:schema     several faults, comma separated
 
+    FAULTS=model_down                the main language model answers 503 (no call is made): the agent must use
+                                     the backup model (agent.FALLBACK_LLM; block 4, step 5)
+    FAULTS=models_down               the backup model is down too: the API must answer 503 "try later", not 500
+
 Each item is [tool:]kind[xN]: kind is timeout, 429, 503, schema, drop or empty; xN = only the first N calls fail.
+model_down and models_down are about the model, not a tool, and take no tool or xN.
 The counters are per Injector, and the agent makes a new Injector for every question.
 
 The wrapper replaces what the tool returns. It does not change the tool, the executor or the agent: they
@@ -53,9 +58,21 @@ class Fault:
 ITEM = re.compile(r"^(?:(?P<tool>[a-z_]+):)?(?P<kind>timeout|429|503|schema|drop|empty)(?:x(?P<times>\d+))?$")
 
 
+MODEL_FAULTS = ("model_down", "models_down")
+
+
+def model_fault(spec: str | None) -> str | None:
+    """model_down | models_down | None, from a FAULTS spec (None = the FAULTS environment variable)."""
+    spec = os.environ.get("FAULTS", "") if spec is None else spec
+    items = {x.strip() for x in spec.split(",")}
+    return "models_down" if "models_down" in items else "model_down" if "model_down" in items else None
+
+
 def parse(spec: str | None) -> list[Fault]:
     faults = []
     for item in filter(None, (x.strip() for x in (spec or "").split(","))):
+        if item in MODEL_FAULTS:                  # handled by the agent's drivers (model_fault), not by a tool
+            continue
         m = ITEM.match(item)
         if not m:
             raise ValueError(f"bad fault {item!r}: expected [tool:]kind[xN], kind one of {', '.join(KINDS)}")
@@ -89,13 +106,15 @@ def break_schema(tool: str, result: dict) -> dict:
 class Injector:
     def __init__(self, spec: str | None = None):
         self.faults = parse(os.environ.get("FAULTS", "") if spec is None else spec)
+        self.model = model_fault(spec)
 
     def __bool__(self) -> bool:
-        return bool(self.faults)
+        return bool(self.faults) or self.model is not None
 
     def describe(self) -> str:
-        return ",".join(f"{f.tool + ':' if f.tool else ''}{f.kind}{'x' + str(f.times) if f.times else ''}"
-                        for f in self.faults)
+        return ",".join([*([self.model] if self.model else []),
+                         *(f"{f.tool + ':' if f.tool else ''}{f.kind}{'x' + str(f.times) if f.times else ''}"
+                        for f in self.faults)])
 
     def wrap(self, tool: str, fn):
         """fn(args) -> dict, with the first matching fault applied to this call (if any)."""

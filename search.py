@@ -5,6 +5,8 @@ Usage:
     python search.py "petty cash" --mode vector --k 3
     python search.py "tree works" --type policy --since 2025 --include-old
 
+Each stage (embed, bm25, vector, rerank) is timed into the run's openrouter ledger: the agent's traces show it.
+
 Modes (compared in evals/retrieval_eval.py):
     vector         embeddings only
     bm25           keywords only
@@ -117,15 +119,18 @@ class Searcher:
 
     # --- single retrievers -------------------------------------------------
     def vector(self, query: str, filters: Filters, n: int = CANDIDATES) -> list[Hit]:
-        qvec = openrouter.embed([query], self.model)[0]
-        res = self.col.query(query_embeddings=[qvec], n_results=n, where=filters.chroma_where())
+        with openrouter.timed("embed"):
+            qvec = openrouter.embed([query], self.model)[0]
+        with openrouter.timed("vector"):
+            res = self.col.query(query_embeddings=[qvec], n_results=n, where=filters.chroma_where())
         return [Hit(self.by_id[i], 1 - d, {"vector": r}) for r, (i, d)
                 in enumerate(zip(res["ids"][0], res["distances"][0]), 1)]
 
     def keyword(self, query: str, filters: Filters, n: int = CANDIDATES) -> list[Hit]:
-        scores = self.bm25.get_scores(tokenize(query))
-        order = sorted((i for i, c in enumerate(self.chunks) if filters.match(c) and scores[i] > 0),
-                       key=lambda i: -scores[i])[:n]
+        with openrouter.timed("bm25"):
+            scores = self.bm25.get_scores(tokenize(query))
+            order = sorted((i for i, c in enumerate(self.chunks) if filters.match(c) and scores[i] > 0),
+                           key=lambda i: -scores[i])[:n]
         return [Hit(self.chunks[i], float(scores[i]), {"bm25": r}) for r, i in enumerate(order, 1)]
 
     # --- fusion and rerank -------------------------------------------------
@@ -142,7 +147,8 @@ class Searcher:
     def rerank(self, query: str, hits: list[Hit]) -> list[Hit]:
         if not hits:
             return []
-        order = openrouter.rerank(query, [embed_text(h.chunk) for h in hits], self.reranker)
+        with openrouter.timed("rerank"):
+            order = openrouter.rerank(query, [embed_text(h.chunk) for h in hits], self.reranker)
         out = []
         for rank, (idx, score) in enumerate(order, 1):
             h = hits[idx]

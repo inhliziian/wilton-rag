@@ -40,11 +40,13 @@ RETRY_STATUS = (429, 500, 502, 503, 504)
 
 
 class Ledger:
-    """The cost of one run (a question, a summary): USD and calls per model."""
+    """The cost of one run (a question, a summary): USD and calls per model; and time per stage (timed())."""
 
     def __init__(self) -> None:
         self.costs: dict[str, float] = defaultdict(float)
         self.calls: dict[str, int] = defaultdict(int)
+        self.ms: dict[str, float] = defaultdict(float)     # stage -> milliseconds (embed, bm25, vector, rerank)
+        self.runs: dict[str, int] = defaultdict(int)       # stage -> how many times it ran
 
     @property
     def usd(self) -> float:
@@ -52,6 +54,11 @@ class Ledger:
 
 
 _LEDGERS: contextvars.ContextVar[tuple[Ledger, ...]] = contextvars.ContextVar("openrouter_ledgers", default=())
+# Who wants to see a stage start and end (Langfuse spans: observability.py). A listener is listener(stage) -> a
+# function called with the stage's ms when it ends. Context-local: a tool call's listener sees only its own stages.
+STAGE_LISTENERS: contextvars.ContextVar[tuple] = contextvars.ContextVar("openrouter_stage_listeners", default=())
+# Process-wide: listener(kind) for every 429 / 5xx a provider answers (counted by the API's metrics).
+PROVIDER_LISTENERS: list = []
 
 
 @contextmanager
@@ -63,6 +70,25 @@ def track(ledger: Ledger | None = None):
         yield ledger
     finally:
         _LEDGERS.reset(token)
+
+
+@contextmanager
+def timed(stage: str):
+    """Add the wall time of the block to `stage` in every active ledger (the search stages: block 4, step 2)."""
+    t0 = time.perf_counter()
+    ends = [listener(stage) for listener in STAGE_LISTENERS.get()]
+    try:
+        yield
+    finally:
+        ms = (time.perf_counter() - t0) * 1000
+        for ledger in _LEDGERS.get():
+            ledger.ms[stage] += ms
+            ledger.runs[stage] += 1
+        for end in ends:
+            try:
+                end(ms)
+            except Exception as e:  # noqa: BLE001 - observing must never break a search
+                log.warning("stage listener failed: %s", e)
 
 
 def record(model: str, cost: float) -> None:
@@ -134,8 +160,17 @@ def _post(path: str, payload: dict, retries: int = 4, timeout: float | None = No
     raise RuntimeError("unreachable")
 
 
+def provider_event(kind: str) -> None:
+    for listener in list(PROVIDER_LISTENERS):
+        try:
+            listener(kind)
+        except Exception as e:  # noqa: BLE001 - metrics must never break a call
+            log.warning("provider listener failed: %s", e)
+
+
 def _retry_wait(r: httpx.Response, attempt: int) -> float:
-    """The provider's Retry-After if it gave a short one, else 1, 2, 4 ... s."""
+    """The provider's Retry-After if it gave a short one, else 1, 2, 4 ... s. Reported to PROVIDER_LISTENERS."""
+    provider_event("http_429" if r.status_code == 429 else "http_5xx")
     try:
         return min(float(r.headers.get("retry-after", "")), 10.0)
     except ValueError:
@@ -264,7 +299,8 @@ class AsyncOpenRouter:
                 raise ProviderError(f"/chat/completions {model}: HTTP {r.status_code} {body}", r.status_code)
             text: list[str] = []
             calls: dict[int, dict] = {}
-            finish, usage = None, None
+            finish, usage, first = None, None, None
+            t0 = time.perf_counter()
             async for line in r.aiter_lines():
                 if not line.startswith("data:"):
                     continue                       # blank lines and ": OPENROUTER PROCESSING" comments
@@ -277,6 +313,8 @@ class AsyncOpenRouter:
                 usage = chunk.get("usage") or usage
                 for choice in chunk.get("choices") or []:
                     delta = choice.get("delta") or {}
+                    if first is None and (delta.get("content") or delta.get("tool_calls")):
+                        first = (time.perf_counter() - t0) * 1000      # the model's time to first token
                     if delta.get("content"):
                         text.append(delta["content"])
                         if on_delta:
@@ -296,7 +334,8 @@ class AsyncOpenRouter:
             msg["tool_calls"] = [{"id": c["id"], "type": "function",
                                   "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
                                  for _, c in sorted(calls.items())]
-        return msg, dict(usage or {}, finish_reason=finish, cost_missing=usage is None)
+        return msg, dict(usage or {}, finish_reason=finish, cost_missing=usage is None,
+                         first_token_ms=round(first) if first is not None else None)
 
 
 class _Retry(Exception):

@@ -1,0 +1,20 @@
+# The alert of api/alerts.py as a Prometheus rule, for a deployment that scrapes GET /metrics.
+# The API evaluates the same rule itself (window 5 min, >= 5 questions, >= 25% failed) and posts to ALERT_WEBHOOK_URL.
+groups:
+  - name: wilton-assistant
+    rules:
+      - alert: QuestionsFailing
+        expr: |
+          (
+            sum(increase(wilton_requests_total{route=~"/v1/ask|/v1/ask/stream|/ui/ask/stream|job",
+                 outcome=~"provider_down|error|storage_unavailable|unavailable"}[5m]))
+            / sum(increase(wilton_requests_total{route=~"/v1/ask|/v1/ask/stream|/ui/ask/stream|job",
+                 outcome!~"invalid|unauthorized"}[5m]))
+          ) >= 0.25
+          and sum(increase(wilton_requests_total{route=~"/v1/ask|/v1/ask/stream|/ui/ask/stream|job"}[5m])) >= 5
+        labels:
+          severity: page
+          team: on-call-developer
+        annotations:
+          summary: "25%+ of questions failed in the last 5 minutes"
+          runbook: "README.md#alert-questions-failing"

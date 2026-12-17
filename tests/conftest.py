@@ -62,7 +62,8 @@ class FakeSearcher:
         import time
         import openrouter
         from search import Hit
-        time.sleep(self.BLOCK_S)
+        with openrouter.timed("rerank"):        # timed like the real stage (search.py): the trace shows it
+            time.sleep(self.BLOCK_S)
         openrouter.record("fake/rerank", self.RERANK_USD)
         chunk = {"chunk_id": f"{CCTV}#003", "doc_id": CCTV, "title": "CCTV Policy", "section": "Retention",
                  "page": 2, "date": "2026-08-01", "source_url": "https://example.invalid/cctv.pdf",
@@ -84,8 +85,9 @@ class ScriptedClient:
     call of a question asks for search_documents, the call after a tool result answers with a citation."""
     MODEL_USD = 0.0005
 
-    def __init__(self, delay: float = 0.0, fail: Exception | None = None):
-        self.delay, self.fail, self.calls = delay, fail, []
+    def __init__(self, delay: float = 0.0, fail: Exception | None = None, fail_models: set | None = None):
+        """fail: raised by every call, or only by calls to a model in fail_models (a provider outage)."""
+        self.delay, self.fail, self.fail_models, self.calls = delay, fail, fail_models, []
 
     def reply(self, messages, kwargs) -> tuple[dict, dict]:
         import openrouter
@@ -101,7 +103,8 @@ class ScriptedClient:
 
     async def chat_message(self, messages, model, timeout=None, retries=4, **kwargs):
         await asyncio.sleep(self.delay)
-        if self.fail:
+        if self.fail and (self.fail_models is None or model in self.fail_models):
+            self.calls.append({"model": model, "failed": True})
             raise self.fail
         return self.reply(messages, {"model": model, **kwargs})
 
@@ -144,9 +147,12 @@ class FakeAgent:
                  prompt: str = "agent_test", error: Exception | None = None):
         self.model, self.prompt, self.tools_version, self.mode = "fake/model", prompt, "v1", "read_only"
         self.answer, self.status, self.stop, self.usd, self.delay = answer, status, stop, usd, delay
-        self.tool_calls, self.error, self.runs = tool_calls, error, []
+        self.tool_calls, self.error, self.runs, self.saved = tool_calls, error, [], []
 
-    async def run(self, question, *, trace_id, max_usd, ledger, on_token=None, on_step=None):
+    async def save(self, trace):                 # RealAgent writes traces/; here the test can read them
+        self.saved.append(trace)
+
+    async def run(self, question, *, trace_id, max_usd, ledger, on_token=None, on_step=None, obs=None):
         self.runs.append({"question": question, "trace_id": trace_id, "max_usd": max_usd})
         await asyncio.sleep(self.delay)
         ledger.costs[self.model] += self.usd
@@ -165,20 +171,43 @@ class FakeAgent:
         pass
 
 
-def make_app(agent=None, server=None, **settings):
+def make_app(agent=None, server=None, tracing=None, alert_rule=None, alert_http=None, **settings):
     """The API with FakeAgent in place of the agent (dependency_overrides) and an in-memory Redis (`server`:
-    share one to play a restart)."""
+    share one to play a restart). Langfuse is off unless a test passes `tracing` (never from the environment)."""
     import fakeredis
     from api.app import create_app, get_agent
     from api.settings import Settings
+    from observability import Tracing
     server = server or fakeredis.FakeServer()
     s = Settings(api_keys={KEY_ALICE: "alice", KEY_BOB: "bob"}, warm_up=False, save_traces=False, corpus="test",
                  **settings)
     app = create_app(s, redis_factory=lambda _: fakeredis.FakeAsyncRedis(server=server, decode_responses=True),
-                     agent_factory=lambda _: None)                 # no real model client is even created
+                     agent_factory=lambda _: None,                 # no real model client is even created
+                     tracing_factory=lambda _: tracing or Tracing(None), alert_rule=alert_rule, alert_http=alert_http)
     app.dependency_overrides[get_agent] = lambda: agent or FakeAgent()
     app.state.fake_server = server
     return app
+
+
+def real_agent(client=None, **settings):
+    """api.service.RealAgent (the real agent loop) with a scripted model: for tests of the whole path."""
+    from api.service import RealAgent
+    from api.settings import Settings
+    return RealAgent(Settings(api_keys={}, save_traces=False, warm_up=False, **settings), client or ScriptedClient())
+
+
+def memory_tracing():
+    """observability.Tracing with a real Langfuse client whose spans stay in memory: (tracing, exporter)."""
+    from langfuse import Langfuse
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    import observability
+    exporter = InMemorySpanExporter()
+    import uuid                                  # the SDK keeps one client per public key: a new key per test
+    lf = Langfuse(public_key=f"pk-lf-test-{uuid.uuid4().hex}", secret_key="sk-lf-test", base_url="http://127.0.0.1:9",
+                  span_exporter=exporter, tracer_provider=TracerProvider(), mask=observability._mask, flush_at=1)
+    lf.get_trace_url = lambda trace_id=None: f"http://langfuse.test/trace/{trace_id}"   # no project lookup
+    return observability.Tracing(lf), exporter
 
 
 @asynccontextmanager

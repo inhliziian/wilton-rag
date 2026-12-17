@@ -109,8 +109,11 @@ def test_a_provider_outage_is_503_with_retry_after_not_500():
 
     a, s = run(main())
     assert a.status_code == 503 and a.headers["retry-after"] == "30" and a.json()["error"] == "provider_unavailable"
-    assert events_of(s.text)[-1] == ("error", {"error": "provider_unavailable", "status": 503,
-                                               "trace_id": events_of(s.text)[0][1]["trace_id"], "retry_after": 30})
+    name, err = events_of(s.text)[-1]
+    assert name == "error" and {k: err[k] for k in ("error", "status", "trace_id", "retry_after")} == {
+        "error": "provider_unavailable", "status": 503, "trace_id": events_of(s.text)[0][1]["trace_id"],
+        "retry_after": 30}
+    assert "try again later" in err["detail"]
     assert len(fake.runs) == 2                     # not cached: the second request tried again
 
 
@@ -503,3 +506,13 @@ def test_the_api_refuses_to_start_without_keys():
         parse_keys("alice:short")
     assert parse_keys(" alice:0123456789abcdef , bob:fedcba9876543210") == {
         "0123456789abcdef": "alice", "fedcba9876543210": "bob"}
+
+
+def test_the_cache_can_be_switched_off_for_a_benchmark():
+    fake = FakeAgent()
+
+    async def main():
+        async with started(make_app(fake, cache_enabled=False)) as http:
+            return [(await http.post("/v1/ask", json=Q, headers=ALICE)).json()["cached"] for _ in range(2)]
+
+    assert run(main()) == [False, False] and len(fake.runs) == 2

@@ -19,7 +19,7 @@ import logging
 import time
 import uuid
 
-from api.service import BudgetExhausted, Gateway, ProviderDown
+from api.service import BudgetExhausted, Gateway, GuardrailBlocked, ProviderDown
 
 log = logging.getLogger("api.jobs")
 ACTIVE = "jobs:active"
@@ -71,8 +71,10 @@ class JobStore:
         return marked
 
 
-async def run_job(store: JobStore, gateway: Gateway, job_id: str) -> None:
-    """The background task. Never raises: every outcome is written to the job."""
+async def run_job(store: JobStore, gateway: Gateway, job_id: str, count=None) -> None:
+    """The background task. Never raises: every outcome is written to the job.
+    count(outcome, seconds): metrics and the alert, per question (app.count with route "job")."""
+    count = count or (lambda outcome, seconds: None)
     job = await store.get(job_id)
     if job is None:
         log.error("job %s vanished before it started", job_id)
@@ -82,10 +84,16 @@ async def run_job(store: JobStore, gateway: Gateway, job_id: str) -> None:
     try:
         for item in job["items"]:
             trace_id = f"{job_id[:8]}-{item['index']:02d}"
+            t0 = time.perf_counter()
             try:
-                out = await gateway.answer(job["client"], item["question"], trace_id)
+                out = await gateway.answer(job["client"], item["question"], trace_id, route="job")
                 item["result"] = out.model_dump()
+                count("cached" if out.cached else out.status, time.perf_counter() - t0)
+            except GuardrailBlocked as e:
+                item["error"] = {"error": "prompt_injection", "detail": str(e), "trace_id": trace_id}
+                count("blocked", None)
             except BudgetExhausted as e:
+                count("budget_busy" if e.busy else "budget_exhausted", None)
                 for rest in job["items"][item["index"]:]:
                     rest["error"] = {"error": "budget_exhausted", "detail": str(e), "trace_id": None}
                 job.update(status="failed", error=f"the daily budget ran out after {job['done']} of "
@@ -93,9 +101,11 @@ async def run_job(store: JobStore, gateway: Gateway, job_id: str) -> None:
                 break
             except ProviderDown as e:
                 item["error"] = {"error": "provider_unavailable", "detail": str(e), "trace_id": trace_id}
+                count("provider_down", time.perf_counter() - t0)
             except Exception as e:  # noqa: BLE001 - one broken question must not lose the others
                 log.exception("job %s question %d failed", job_id, item["index"])
                 item["error"] = {"error": "internal_error", "detail": type(e).__name__, "trace_id": trace_id}
+                count("error", time.perf_counter() - t0)
             job["done"] += 1
             await store.save(job)
         if job["status"] == "running":

@@ -75,6 +75,7 @@ class SearchHit(Out):
 class SearchOut(Out):
     results: list[SearchHit]
     note: str | None = None
+    untrusted: list[str] | None = None    # source ids whose text looks like a prompt injection (guardrails.py)
 
 
 LOW_SCORE = 0.25                # same value as the retrieval gate in rag.py (MIN_SCORE)
@@ -101,13 +102,15 @@ def search_documents(args: SearchArgs, exclude_doc_ids: tuple[str, ...] = ()) ->
     results = [{"source_id": h.chunk_id, "title": h.chunk["title"], "section": h.chunk.get("section"),
                 "page": h.chunk.get("page"), "date": h.chunk.get("date"), "is_current": h.chunk.get("is_current", True),
                 "url": h.chunk["source_url"], "score": round(h.score, 3), "text": h.chunk["text"]} for h in hits]
+    from guardrails import flag_passages
+    untrusted = flag_passages(results) or None
     note = None
     if not results:
         note = "No documents match these filters."
     elif results[0]["score"] < LOW_SCORE:
         note = (f"No result scored above {LOW_SCORE}: the council documents probably do not cover this. "
                 "Do not answer from these results.")
-    return {"results": results, "note": note}
+    return {"results": results, "note": note, "untrusted": untrusted}
 
 
 # ---------------------------------------------------------------- list_documents

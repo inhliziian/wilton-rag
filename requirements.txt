@@ -13,3 +13,6 @@ mcp==2.3.0
 fastapi==0.168.1
 uvicorn==0.58.0
 redis==8.2.1
+# Observability (block 4, step 4): Langfuse traces (on when LANGFUSE_* keys are set), Prometheus metrics
+langfuse==5.3.0
+prometheus-client==0.27.0

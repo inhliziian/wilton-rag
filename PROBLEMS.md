@@ -21,7 +21,7 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 | P11 | 1c | An answer given while a tool was down was reported as "answered" | ✅ |
 | P12 | 1c | A 3-second tool timeout is shorter than real search latency | ✅ noted |
 | **P13** | **1b** | **No readable way to check a run by hand: added only when the user asked for it** | ✅ |
-| **P14** | **1b** | **A text trace in the terminal is not enough to review runs: a visual UI (Langfuse) is needed** | 🔓 |
+| **P14** | **1b** | **A text trace in the terminal is not enough to review runs: a visual UI (Langfuse) is needed** | ✅ B4 4 (Langfuse traces, needs the owner's keys) |
 | P15 | 1d | After a dropped connection, the agent would say "already reported" about its own new ticket | ✅ |
 | P16 | 1d | Mangled source ids again (P6 not fixed by the prompt rule alone) | 🔓 |
 | P17 | 1d | "How do I report fly-tipping?" answered with an offer to file a report, without searching | 🔓 confirmed by 1e |
@@ -50,6 +50,14 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 | P40 | B4 1e | Graceful shutdown set to 20 s, but Docker kills the container after 10 s | ✅ |
 | P41 | B4 1f | `make api-key` appended to the last line of a `.env` without a final newline (and the check printed the key) | ⚠️ rotate the key |
 | P42 | B4 1c-1d | Two deliberate bugs passed the first API tests (partial answers cached; budget race never raced) | ✅ tests fixed |
+| P43 | B4 2a | The first-token list was printed among the search stages in the TIME line | ✅ |
+| P44 | B4 2a | A test of the model time passed with the model time set to zero | ✅ test fixed |
+| P45 | B4 2a | A timing test failed about 1 run in 4 (compared with a time rounded to 0.1 s) | ✅ |
+| P46 | B4 UI | A blocking file read inside a coroutine (`/ui`), missed by the step 1 check | ✅ |
+| P47 | B4 4 | The Langfuse mask hook could be removed without a test failing | ✅ test added |
+| P48 | B4 2b | The same rerank model costs $0.001 or $0.002 a search, by provider | 🔓 fix planned (REPORT 13) |
+| P49 | B4 2b | The benchmark's "time to first token" measured the model's preamble, not the answer | ⚠️ tool fixed, run not repeated |
+| P50 | B4 4 | Installing langfuse upgraded OpenTelemetry under chromadb's exporter (version conflict) | ✅ |
 
 ---
 
@@ -633,4 +641,68 @@ Legend: ✅ fixed and checked · ⚠️ fixed, with a known remaining limit · �
 - **Checked:** all 10 bugs now fail at least one test.
 - **Lesson:** a test that never failed has not shown it can. An in-memory stand-in removes exactly the timing a race
   test needs.
+
+## P43. The first-token list was printed as a search stage (B4 2a)
+
+- **Found by:** reading the first live `--trace` with the new timings.
+- **Problem:** the TIME line listed every `timing` key that ends in `_ms` as a search stage. `first_token_ms` (a
+  list, one per model step) ends in `_ms` too, so the line read `rerank 2604, first_token [None, None]`. The line
+  was also printed twice, because `--trace` prints the step view and then the summary.
+- **Fix:** the stage list leaves out `first_token_ms`, which gets its own part of the line ("model first token ...
+  ms", only when streamed). The TIME and COST lines are only in the summary; the step view shows the stages per
+  tool call.
+- **Checked:** a test that the TIME line has no `first_token`; the live trace replayed.
+
+## P44. A test of the model time could not fail (B4 2a)
+
+- **Found by:** the mutation check of 2a: 9 bugs put in one at a time.
+- **Problem:** with `llm_ms` set to 0, the tests still passed. The scripted model answers at once, so every step
+  took 0 ms and "the sum of the step times" was 0 either way.
+- **Fix:** that test uses a scripted model with a 20 ms delay and asks for at least 40 ms over the two steps.
+- **Checked:** all 9 bugs now fail a test.
+
+## P45. A timing test failed about 1 run in 4 (B4 2a)
+
+- **Found by:** running the whole suite several times after steps 3-5 were added (more load, slower runs).
+- **Problem:** `ttft_ms <= trace["seconds"] * 1000 + 50`: `seconds` is rounded to 0.1 s and starts a moment after
+  the driver's clock, so a correct TTFT could exceed it.
+- **Fix:** the test compares with a time it measures itself around the run. **Checked:** 10 + 8 full runs green.
+
+## P46. A blocking file read inside a coroutine (B4 UI)
+
+- **Found by:** reading my own `/ui` route: `read_text()` inside `async def`. The step 1 AST check passed: its list
+  of blocking calls had no file methods.
+- **Fix:** the page is read once at startup in a worker thread; the check now also flags `read_text`,
+  `read_bytes`, `write_*`, the Langfuse calls that do HTTP and the sync fallback, and covers observability.py.
+- **Checked:** the extended check failed on the old route, passes on the new one.
+
+## P47. The Langfuse mask hook could be removed without a test failing (B4 4)
+
+- **Found by:** the mutation check of steps 3-5 (12 bugs, one at a time): 11 caught.
+- **Problem:** the trace test sent a question that the input guardrail had already masked, so the second mask (the
+  SDK hook) was never needed.
+- **Fix:** a test that puts raw personal data into a model answer and a trace output and reads the spans.
+- **Checked:** 12 of 12 caught.
+
+## P48. The same rerank model costs $0.001 or $0.002 a search (B4 2b)
+
+- **Found by:** the cost per model in the benchmark ($1.625 per 1000 for 1.27 searches per question) and
+  OpenRouter's endpoint list: cohere/rerank-v3.5 is served by Cohere ($0.001 a request) and Amazon Bedrock ($0.002).
+- **Fix (planned):** `provider: {"sort": "price"}` in the rerank call: -13% of the total cost, the same model.
+  Not done: it needs the live evals after it (REPORT.md 13).
+
+## P49. The benchmark's first "time to first token" was the model's preamble (B4 2b)
+
+- **Found by:** reading the benchmark: TTFT p50 1.2 s but end to end 6.7 s, with the model's two calls taking 3.3 s.
+- **Problem:** the first `token` event is often the model's line before it calls the search tool ("Let me
+  search ..."); the UI drops that line. The user waits for the answer's first token.
+- **Fix:** bench.py records the first token of the step that ends as the answer, and the first of any step apart.
+  The owner stopped the re-run (time); REPORT.md 11 labels the number for what it is.
+
+## P50. langfuse upgraded OpenTelemetry under chromadb's exporter (B4 4)
+
+- **Found by:** a new DeprecationWarning in pytest, then `pip check`: opentelemetry-exporter-otlp-proto-grpc 1.45.2
+  (from chromadb) against sdk 1.46.2 (from langfuse).
+- **Fix:** the grpc exporter upgraded to 1.46.2 locally; Docker and CI install all requirements in one resolve.
+- **Checked:** `pip check` clean, the warning gone; the Docker build with the new requirements was still running at the commit (CI builds the image on push).
 

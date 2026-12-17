@@ -41,6 +41,7 @@ import asyncio
 import contextvars
 import json
 import logging
+import os
 import re
 import sys
 import threading
@@ -69,6 +70,10 @@ TRACES = ROOT / "traces"
 DEFAULT_PROMPT = "agent_v5"
 DEFAULT_TOOLS = "v1"
 DEFAULT_LLM = "anthropic/claude-haiku-5.5"
+# The backup model (block 4, step 5): another provider, tool calling, no hidden reasoning. Used for one model call
+# when the main model times out or answers 429/5xx. FALLBACK_MODEL="" switches the fallback off.
+FALLBACK_LLM = os.environ.get("FALLBACK_MODEL", "openai/gpt-4.1-mini")
+PRIMARY_TIMEOUT = 30         # seconds the main model gets for one call before the backup is tried
 LIMITS = {
     "max_steps": 8,          # model calls per question (the wrap-up call after a stop is not counted)
     "max_tokens": 60_000,    # input + output tokens of all model calls
@@ -372,23 +377,124 @@ def _targets(raw_args: str, denied: dict[str, dict]) -> dict | None:
 
 @dataclass
 class _Chat:
-    """The loop asks for one model call: kwargs for openrouter.chat_message. step: its number (None: the wrap-up)."""
+    """The loop asks for one model call: kwargs for openrouter.chat_message. step: its number (None: the wrap-up).
+    fault: model_down | models_down (faults.py) to play a provider outage; None in normal runs."""
     kwargs: dict
     step: int | None
+    fault: str | None = None
+
+
+def _fallback_reason(e: Exception) -> str | None:
+    """Why the backup model should take over after e, or None (an error the backup would repeat, e.g. HTTP 400)."""
+    if isinstance(e, httpx.TimeoutException):
+        return "timeout"
+    if isinstance(e, httpx.TransportError):
+        return "connection failed"
+    if isinstance(e, openrouter.ProviderError) and (e.status is None or e.status == 429 or e.status >= 500):
+        return f"HTTP {e.status}" if e.status else "error in the stream"
+    return None
+
+
+def _chat_calls(req: _Chat, fallback: str | None):
+    """The two attempts of one model call: (kwargs for the main model, a function that gives the backup's kwargs
+    after an error, or raises it again). The main model gets at most PRIMARY_TIMEOUT s, the backup what is left."""
+    kw, t0 = req.kwargs, time.monotonic()
+    total = kw.get("timeout") or 2 * PRIMARY_TIMEOUT
+    first = {**kw, "timeout": min(total, PRIMARY_TIMEOUT)}
+
+    def backup(e: Exception) -> dict:
+        why = _fallback_reason(e)
+        left = total - (time.monotonic() - t0)
+        if why is None or not fallback or fallback == kw["model"] or left < 2:
+            raise e
+        log.warning("model %s failed (%s: %s): falling back to %s", kw["model"], why, e, fallback)
+        if req.fault == "models_down":
+            raise openrouter.ProviderError(f"fault injected (models_down): {fallback} answered 503", 503) from e
+        return {**kw, "model": fallback, "timeout": left, "_why": f"{kw['model']}: {why}: {str(e)[:200]}"}
+
+    def primary_fault() -> None:
+        if req.fault in ("model_down", "models_down"):
+            raise openrouter.ProviderError(f"fault injected ({req.fault}): {kw['model']} answered 503", 503)
+
+    return first, backup, primary_fault
+
+
+def _mark_fallback(res: tuple[dict, dict], kw: dict) -> tuple[dict, dict]:
+    msg, usage = res
+    return msg, {**usage, "model": kw["model"], "fallback_from": kw["_why"]}
+
+
+def chat_with_fallback(req: _Chat, fallback: str | None = FALLBACK_LLM) -> tuple[dict, dict]:
+    """One model call, synchronously, with the backup model after a timeout / 429 / 5xx of the main one."""
+    first, backup, primary_fault = _chat_calls(req, fallback)
+    try:
+        primary_fault()
+        return openrouter.chat_message(**first)
+    except Exception as e:  # noqa: BLE001 - backup() re-raises what the backup cannot fix
+        kw = backup(e)
+        return _mark_fallback(openrouter.chat_message(**{k: v for k, v in kw.items() if k != "_why"}), kw)
+
+
+async def achat_with_fallback(client, req: _Chat, on_delta=None, fallback: str | None = FALLBACK_LLM):
+    """The same on an event loop; streamed when on_delta is given. If the main model fails after some text was
+    streamed, the backup's text follows it (the client gets a `fallback` note in the trace, not a clean restart)."""
+    first, backup, primary_fault = _chat_calls(req, fallback)
+
+    async def call(kw: dict):
+        kw = {k: v for k, v in kw.items() if k != "_why"}
+        if on_delta is not None:
+            return await client.stream_chat_message(**kw, on_delta=on_delta)
+        return await client.chat_message(**kw)
+
+    try:
+        primary_fault()
+        return await call(first)
+    except Exception as e:  # noqa: BLE001 - backup() re-raises what the backup cannot fix
+        kw = backup(e)
+        return _mark_fallback(await call(kw), kw)
+
+
+def _staged(fn) -> dict:
+    """Run one tool call (execute) with its own ledger: rec["stages_ms"] is the time of each search stage inside
+    it (embed, bm25, vector, rerank: search.py) and rec["usd"] its cost. The run's ledger gets both too."""
+    with openrouter.track() as led:
+        rec = fn()
+    rec["stages_ms"] = {k: round(v) for k, v in led.ms.items()}
+    rec["usd"] = round(led.usd, 6)
+    return rec
+
+
+def llm_usd(trace: dict, cost: openrouter.Ledger) -> float:
+    """What the chat models cost in this run: the main model and, after a fallback, the backup."""
+    return sum(cost.costs[m] for m in {trace["model"], *(f["model"] for f in trace["fallbacks"])})
+
+
+def timing(trace: dict, cost: openrouter.Ledger) -> dict:
+    """Where the time of a run went, in ms: model calls, tool calls, and the search stages inside the tools.
+    first_token_ms: the model's time to its first token, per streamed call (None in a plain call)."""
+    out = {"llm_ms": sum(st.get("ms", 0) for st in trace["steps"]) + (trace.get("wrapup") or {}).get("ms", 0),
+           "tools_ms": sum(r.get("ms", 0) for r in trace["tool_calls"]),
+           **{f"{k}_ms": round(v) for k, v in cost.ms.items()},
+           "first_token_ms": [st.get("first_token_ms") for st in trace["steps"]]}
+    return out
 
 
 @dataclass
 class _Blocking:
-    """The loop asks for blocking work (a tool call, a memory summary): fn() runs off the event loop in the API."""
+    """The loop asks for blocking work (a tool call, a memory summary): fn() runs off the event loop in the API.
+    name, input: what it is, for the Langfuse trace (observability.py)."""
     fn: object
+    name: str = "blocking"
+    input: object = None
 
 
 def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = DEFAULT_TOOLS,
               model: str = DEFAULT_LLM, limits: dict | None = None, on_step=None, faults: str | None = None,
               tool_timeout: float = TOOL_TIMEOUT, confirm=None, read_only: bool = False,
               history: list[dict] | None = None, tools_via: str = "local", role: str | None = None,
-              mcp=None, memory=None, trace_id: str | None = None) -> dict:
-    """One user turn, synchronously (CLI, evals). The arguments are described in _turn."""
+              mcp=None, memory=None, trace_id: str | None = None, fallback: str | None = FALLBACK_LLM) -> dict:
+    """One user turn, synchronously (CLI, evals). The arguments are described in _turn.
+    fallback: the backup model for a failed model call (None = no fallback)."""
     with openrouter.track() as cost:
         gen = _turn(question, prompt, tools_version, model, limits, on_step, faults, tool_timeout, confirm,
                     read_only, history, tools_via, role, mcp, memory, trace_id, cost)
@@ -399,7 +505,7 @@ def run_agent(question: str, prompt: str = DEFAULT_PROMPT, tools_version: str = 
         while True:
             try:
                 if isinstance(req, _Chat):
-                    res = openrouter.chat_message(**req.kwargs)
+                    res = chat_with_fallback(req, fallback)
                 else:
                     res = req.fn()
                 err = None
@@ -415,40 +521,72 @@ async def arun_agent(question: str, client, *, prompt: str = DEFAULT_PROMPT, too
                      model: str = DEFAULT_LLM, limits: dict | None = None, on_step=None, on_token=None,
                      faults: str | None = None, tool_timeout: float = TOOL_TIMEOUT, confirm=None,
                      read_only: bool = False, history: list[dict] | None = None, memory=None,
-                     trace_id: str | None = None, ledger: openrouter.Ledger | None = None) -> dict:
+                     trace_id: str | None = None, ledger: openrouter.Ledger | None = None,
+                     fallback: str | None = FALLBACK_LLM, obs=None) -> dict:
     """One user turn on an event loop (the API).
 
     client:   an openrouter.AsyncOpenRouter (or a stand-in with the same coroutines: the tests).
     on_token: on_token(step, text) for every piece of model text as it arrives (the calls are streamed);
               None = plain calls. Text of a step that then asks for tools comes too (step tells them apart).
+              trace["ttft_ms"] is then the time to the first piece (None without on_token or text).
     ledger:   collects this turn's costs; pass one to read them even if the turn is cancelled (a client that
               disconnects from a stream).
+    fallback: the backup model for a model call that times out or gets 429/5xx (None = no fallback).
+    obs:      an observability.RunObs: every model call and tool call becomes a Langfuse observation as it runs.
     Tools run in worker threads (asyncio.to_thread): their search is CPU work plus HTTP calls of its own, and a
     confirm callback may wait for a person; neither may block the event loop. Tools via MCP are not offered here.
     """
+    t0, first = time.perf_counter(), []
+    if obs is None:
+        from observability import NOTHING as obs
+
+    def delta(step, text):
+        if not first:
+            first.append(time.perf_counter() - t0)
+        on_token(step, text)
+
+    def finish(trace: dict) -> dict:     # ttft_ms: time to the first piece of text sent to the caller
+        trace["ttft_ms"] = round(first[0] * 1000) if first else None
+        return trace
+
     with openrouter.track(ledger) as cost:
         gen = _turn(question, prompt, tools_version, model, limits, on_step, faults, tool_timeout, confirm,
                     read_only, history, "local", None, None, memory, trace_id, cost)
         try:
             req, res, err = next(gen), None, None
         except StopIteration as done:          # stopped before any call (a limit of 0)
-            return done.value
+            return finish(done.value)
         while True:
             try:
-                if isinstance(req, _Chat) and on_token is not None:
-                    step = req.step
-                    res = await client.stream_chat_message(**req.kwargs, on_delta=lambda t: on_token(step, t))
-                elif isinstance(req, _Chat):
-                    res = await client.chat_message(**req.kwargs)
+                if isinstance(req, _Chat):
+                    step, h = req.step, obs.chat(req.step, req.kwargs)
+                    try:
+                        res = await achat_with_fallback(client, req, None if on_token is None else
+                                                        (lambda t, step=step: delta(step, t)), fallback)
+                    except Exception as e:
+                        h.fail(e)
+                        raise
+                    h.done(res)
                 else:
-                    res = await asyncio.to_thread(req.fn)
+                    h = obs.tool(req.name, req.input)
+                    # the search stages of this call become child spans (the context is copied into the thread)
+                    token = openrouter.STAGE_LISTENERS.set(
+                        openrouter.STAGE_LISTENERS.get() + ((h.stage,) if h else ()))
+                    try:
+                        res = await asyncio.to_thread(req.fn)
+                    except Exception as e:
+                        h.fail(e)
+                        raise
+                    finally:
+                        openrouter.STAGE_LISTENERS.reset(token)
+                    h.done(res)
                 err = None
             except Exception as e:  # noqa: BLE001 - handed to the loop, which decides
                 err = e
             try:
                 req = gen.throw(err) if err is not None else gen.send(res)
             except StopIteration as done:
-                return done.value
+                return finish(done.value)
 
 
 def _turn(question, prompt, tools_version, model, limits, on_step, faults, tool_timeout, confirm, read_only,
@@ -506,7 +644,7 @@ def _turn(question, prompt, tools_version, model, limits, on_step, faults, tool_
     trace = {"trace_id": trace_id or uuid.uuid4().hex[:16],
              "question": question, "answer": None, "status": None, "stop": None, "prompt": prompt,
              "tools_version": tools_version, "model": model, "limits": limits, "steps": [], "tool_calls": [],
-             "tokens_in": 0, "tokens_out": 0, "usd": 0.0, "usd_llm": 0.0, "seconds": 0.0,
+             "tokens_in": 0, "tokens_out": 0, "usd": 0.0, "usd_llm": 0.0, "seconds": 0.0, "fallbacks": [],
              "faults": injector.describe() or None, "broken_tools": [], "read_only": read_only,
              "confirmations": confirmations, "human_wait_s": 0.0, "turn": 1 + sum(m["role"] == "user" for m in history or []),
              "tools_via": tools_via, "mcp": remote.server_info if remote else None, "denied": [],
@@ -520,11 +658,17 @@ def _turn(question, prompt, tools_version, model, limits, on_step, faults, tool_
 
     def account(usage: dict, step: dict):
         step.update(tokens_in=usage.get("prompt_tokens", 0), tokens_out=usage.get("completion_tokens", 0),
-                    finish_reason=usage.get("finish_reason"))
+                    finish_reason=usage.get("finish_reason"), first_token_ms=usage.get("first_token_ms"),
+                    model=usage.get("model", model),
+                    cached_tokens=(usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+        trace["cached_tokens"] = trace.get("cached_tokens", 0) + step["cached_tokens"]
+        if usage.get("fallback_from"):                  # the main model failed: the backup answered this step
+            step["fallback_from"] = usage["fallback_from"]
+            trace["fallbacks"].append({"step": step["step"], "model": step["model"], "why": usage["fallback_from"]})
         trace["tokens_in"] += step["tokens_in"]
         trace["tokens_out"] += step["tokens_out"]
         trace["usd"] = cost.usd
-        trace["usd_llm"] = cost.costs[model]
+        trace["usd_llm"] = llm_usd(trace, cost)
 
     def elapsed_now() -> float:           # time spent waiting for a person's yes/no does not count
         return time.time() - t0 - trace["human_wait_s"]
@@ -541,7 +685,7 @@ def _turn(question, prompt, tools_version, model, limits, on_step, faults, tool_
             msg, usage = yield _Chat(dict(
                 messages=messages, model=model, tools=specs, temperature=0, max_tokens=STEP_MAX_TOKENS,
                 reasoning={"enabled": False},        # thinking tokens would eat max_tokens (REPORT.md E4)
-                timeout=max(limits["max_seconds"] - elapsed, 1), retries=2), step["step"])
+                timeout=max(limits["max_seconds"] - elapsed, 1), retries=2), step["step"], injector.model)
         except httpx.TimeoutException:
             trace["stop"] = f"max_seconds: model call did not finish within the {limits['max_seconds']} s limit"
             break
@@ -596,10 +740,10 @@ def _turn(question, prompt, tools_version, model, limits, on_step, faults, tool_
                                   "memory."}
             else:
                 calls_made[key] += 1
-                rec = yield _Blocking(partial(
+                rec = yield _Blocking(partial(_staged, partial(
                     execute, c["name"], c["args"], timeout=tool_timeout,
                     deadline=time.time() + limits["max_seconds"] - elapsed, injector=injector, guard=guard,
-                    available=set(names), remote=remote))
+                    available=set(names), remote=remote)), c["name"], c["args"])
                 trace["human_wait_s"] += rec.get("human_wait_s", 0.0)
                 if rec["status"] in ("unavailable", "schema_error"):
                     broken[c["name"]] = rec["error"]
@@ -617,6 +761,8 @@ def _turn(question, prompt, tools_version, model, limits, on_step, faults, tool_
         yield from wrap_up(trace, messages, specs, model, cost, elapsed_now())
 
     trace["seconds"] = round(time.time() - t0, 1)
+    trace["timing"] = timing(trace, cost)
+    trace["usd_by_model"] = {m: round(v, 6) for m, v in cost.costs.items()}
     cited, invented = citations(trace["answer"], trace)
     trace.update(cited=cited, invented_citations=invented, sources=sources_of(trace, cited),
                  broken_tools=sorted(broken), denied=list(denied.values()))
@@ -634,7 +780,7 @@ def _turn(question, prompt, tools_version, model, limits, on_step, faults, tool_
     if memory is not None:                       # remember this turn; may summarise old ones (an extra LLM call)
         usd = memory.usd
         trace["memory"]["events"] = yield _Blocking(
-            partial(memory.add, question, trace["answer"], actions_of(trace), trace["sources"]))
+            partial(memory.add, question, trace["answer"], actions_of(trace), trace["sources"]), "memory")
         trace["memory"]["usd"] = round(memory.usd - usd, 6)
         trace["usd"] += memory.usd - usd
     return trace
@@ -654,16 +800,22 @@ def wrap_up(trace: dict, messages: list, specs: list, model: str, cost: openrout
                          f"STOP: the agent's limit was reached ({stop}). Do not call any more tools. Answer now "
                          "from the tool results above only, in at most 200 words: the most relevant findings with "
                          "citations, then one sentence on what you could not check."})
+        w0 = time.time()
         try:
             msg, usage = yield _Chat(dict(messages=messages, model=model, tools=specs, tool_choice="none",
                                           temperature=0, max_tokens=WRAPUP_MAX_TOKENS, reasoning={"enabled": False},
-                                          timeout=WRAPUP_TIMEOUT, retries=1), None)
+                                          timeout=WRAPUP_TIMEOUT, retries=1), None,
+                                     Injector(trace.get("faults") or "").model)
             messages.append(msg)
-            trace["wrapup"] = {"tokens_in": usage.get("prompt_tokens", 0), "tokens_out": usage.get("completion_tokens", 0)}
+            trace["wrapup"] = {"tokens_in": usage.get("prompt_tokens", 0), "tokens_out": usage.get("completion_tokens", 0),
+                               "ms": round((time.time() - w0) * 1000)}
             trace["tokens_in"] += trace["wrapup"]["tokens_in"]
             trace["tokens_out"] += trace["wrapup"]["tokens_out"]
+            if usage.get("fallback_from"):
+                trace["wrapup"]["model"] = usage["model"]
+                trace["fallbacks"].append({"step": None, "model": usage["model"], "why": usage["fallback_from"]})
             trace["usd"] = cost.usd
-            trace["usd_llm"] = cost.costs[model]
+            trace["usd_llm"] = llm_usd(trace, cost)
             if msg["content"].strip():
                 trace["answer"] = msg["content"].strip()
                 if usage.get("finish_reason") == "length":
@@ -727,6 +879,9 @@ def render(trace: dict) -> str:
     out.append(f"\n[{trace['status']}] stop: {trace['stop']} | {len(trace['steps'])} model calls | tools: {tools_used} | "
                f"{trace['tokens_in'] + trace['tokens_out']} tokens | ${trace['usd']:.4f} "
                f"(LLM ${trace['usd_llm']:.4f}) | {trace['seconds']} s"
+               + (f"\n{timing_line(trace)}" if trace.get("timing") else "")
+               + "".join(f"\nFALLBACK: {'step ' + str(f['step']) if f['step'] else 'wrap-up'} answered by {f['model']}"
+                         f" ({f['why']})" for f in trace.get("fallbacks") or [])
                + "".join(f"\nmemory: {ev['turns']} old turn(s) summarised (${ev['usd']:.4f})"
                          for ev in (trace.get("memory") or {}).get("events") or [] if ev["event"] == "summarised")
                + (f"\nfaults injected: {trace['faults']} | broken tools: {', '.join(trace['broken_tools']) or 'none'}"
@@ -821,8 +976,10 @@ def render_trace(trace: dict, text_chars: int | None = 240) -> str:
             out += ["", f"USER: {m['content']}"]
         elif role == "assistant":
             st = next(steps, None)
-            head = (f"LLM step {st['step']}  ({st['tokens_in']} in / {st['tokens_out']} out tokens, {st['ms']} ms, "
-                    f"finish: {st['finish_reason']})" if st else "LLM wrap-up (after the stop)")
+            ftm = f", first token {st['first_token_ms']} ms" if st and st.get("first_token_ms") is not None else ""
+            fb = f", BACKUP MODEL {st['model']} (main failed: {st['fallback_from']})" if st and st.get("fallback_from") else ""
+            head = (f"LLM step {st['step']}  ({st['tokens_in']} in / {st['tokens_out']} out tokens, {st['ms']} ms{ftm}, "
+                    f"finish: {st['finish_reason']}{fb})" if st else "LLM wrap-up (after the stop)")
             out += ["", bar, head]
             if m.get("content"):
                 out += ["  says:", *("    " + line for line in m["content"].strip().splitlines())]
@@ -833,10 +990,28 @@ def render_trace(trace: dict, text_chars: int | None = 240) -> str:
         elif role == "tool":
             rec = recs.get(m["tool_call_id"], {})
             via = {"mcp": " via MCP", "blocked by the agent": " (not sent)"}.get(rec.get("via"), "")
-            out += ["", f"  TOOL {rec.get('name', '?')}{via} -> {rec.get('status', '?')} ({rec.get('ms', 0)} ms)"]
+            out += ["", f"  TOOL {rec.get('name', '?')}{via} -> {rec.get('status', '?')} ({rec.get('ms', 0)} ms"
+                    + stage_text(rec.get("stages_ms")) + ")"]
             out += ["    " + line for line in _tool_result_lines(rec, text_chars)] if rec else ["    " + _clip(m["content"], 300)]
-    out += ["", bar, f"STOP: {trace['stop']}  |  status: {trace['status']}", bar]
+    out += ["", bar, f"STOP: {trace['stop']}  |  status: {trace['status']}  (where the time went: the summary below)", bar]
     return "\n".join(out)
+
+
+def stage_text(stages: dict | None) -> str:
+    """ ": embed 310, bm25 40, vector 12, rerank 2900" for a tool call that searched; "" otherwise."""
+    return ": " + ", ".join(f"{k} {v}" for k, v in stages.items()) if stages else ""
+
+
+def timing_line(trace: dict) -> str:
+    t = trace["timing"]
+    stages = {k[:-3]: v for k, v in t.items() if k.endswith("_ms") and k not in ("llm_ms", "tools_ms", "first_token_ms")}
+    first = [ms for ms in t.get("first_token_ms") or [] if ms is not None]
+    ttft = f" | time to first token sent {trace['ttft_ms']} ms" if trace.get("ttft_ms") is not None else ""
+    money = ", ".join(f"{m.split('/')[-1]} ${v:.4f}" for m, v in (trace.get("usd_by_model") or {}).items())
+    return (f"TIME {trace['seconds']} s: model {t['llm_ms']} ms, tools {t['tools_ms']} ms"
+            + (f" (search stages: {stage_text(stages)[2:]})" if stages else "")
+            + (f" | model first token {', '.join(map(str, first))} ms" if first else "") + ttft
+            + (f"\nCOST {money}" if money else ""))
 
 
 def ask_person(name: str, args: dict, key: str | None) -> bool:

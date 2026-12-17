@@ -43,6 +43,27 @@ class UsageOut(BaseModel):
     usd: float = 0.0
     model_calls: int = 0
     tool_calls: int = 0
+    cached_tokens: int = Field(0, description="Input tokens read from the model's prompt cache (cheaper)")
+    usd_by_model: dict[str, float] = Field(default_factory=dict,
+                                           description="The LLM, the query embedding and the reranker apart")
+
+
+class TimingOut(BaseModel):
+    """Where the time went, in ms (block 4, step 2). Zeros for a cached answer."""
+    ttft_ms: int | None = Field(None, description="To the first token sent (the stream only)")
+    llm_ms: int = 0
+    tools_ms: int = 0
+    embed_ms: int = 0
+    bm25_ms: int = 0
+    vector_ms: int = 0
+    rerank_ms: int = 0
+
+
+class GuardrailsOut(BaseModel):
+    """What the guardrails did to this request (block 4, step 3)."""
+    pii_masked: int = Field(0, description="Personal data items masked in the question before the model saw it")
+    untrusted_passages: int = Field(0, description="Passages the search returned that looked like an injection")
+    removed_from_answer: int = Field(0, description="Images or links to other sites removed from the answer")
 
 
 class AskOut(BaseModel):
@@ -54,6 +75,10 @@ class AskOut(BaseModel):
     sources: list[SourceOut]
     cached: bool
     usage: UsageOut
+    timing: TimingOut = Field(default_factory=TimingOut)
+    guardrails: GuardrailsOut = Field(default_factory=GuardrailsOut)
+    fallback_model: str | None = Field(None, description="Set when the main model failed and this backup answered")
+    langfuse_url: str | None = Field(None, description="This question's trace in Langfuse (when tracing is on)")
     seconds: float
     model: str
     prompt: str

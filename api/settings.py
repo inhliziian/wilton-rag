@@ -42,6 +42,7 @@ class Settings:
     daily_usd: float = 0.50            # what one API key may spend per UTC day (LLM + rerank + embeddings)
     question_usd: float = agent.LIMITS["max_usd"]   # reserved from the budget before a question runs
     cache_ttl_s: int = 24 * 3600
+    cache_enabled: bool = True         # CACHE_ENABLED=0: every question runs the agent (bench.py measures that)
     job_ttl_s: int = 24 * 3600
     max_job_questions: int = 20
     model: str = agent.DEFAULT_LLM
@@ -51,6 +52,10 @@ class Settings:
     warm_up: bool = True               # load the search index at startup (fails fast if it is missing)
     save_traces: bool = True           # write every run to traces/ (agent.py --replay reads them)
     tool_threads: int = 32             # worker threads for tool calls (search: CPU work + HTTP)
+    fallback_model: str = agent.FALLBACK_LLM   # the backup model ("" = no fallback); step 5
+    ui_enabled: bool = True            # the test page at /ui (no API key: it runs as client `ui_client`)
+    ui_client: str = "ui"
+    alert_webhook: str = ""            # ALERT_WEBHOOK_URL: where the alert goes (Slack/Teams/ntfy); "" = log only
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -61,6 +66,10 @@ class Settings:
                    rate_per_minute=int(e("RATE_PER_MINUTE", cls.rate_per_minute)),
                    daily_usd=float(e("DAILY_USD", cls.daily_usd)),
                    cache_ttl_s=int(e("CACHE_TTL_S", cls.cache_ttl_s)),
+                   cache_enabled=e("CACHE_ENABLED", "1") != "0",
                    job_ttl_s=int(e("JOB_TTL_S", cls.job_ttl_s)),
                    warm_up=e("WARM_UP", "1") != "0",
-                   save_traces=e("SAVE_TRACES", "1") != "0")
+                   save_traces=e("SAVE_TRACES", "1") != "0",
+                   fallback_model=e("FALLBACK_MODEL", cls.fallback_model),
+                   ui_enabled=e("UI_ENABLED", "1") != "0",
+                   alert_webhook=e("ALERT_WEBHOOK_URL", ""))

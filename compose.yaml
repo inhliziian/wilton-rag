@@ -10,7 +10,7 @@ services:
     # the host's user, so files written into ./data and ./traces are yours (Linux; macOS maps it anyway)
     user: "${UID:-1000}:${GID:-1000}"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"     # the UI (/ui) and /metrics have no key: only this machine reaches them
     volumes:
       - ./data:/app/data           # corpus, chunks, index: shared with `make run` on the host
       - ./traces:/app/traces       # one JSON trace per question (python agent.py --replay traces/<file>)
